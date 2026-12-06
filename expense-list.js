@@ -71,7 +71,8 @@
     const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
     const r2 = (x) => Math.round(x * 100) / 100;
     const money = (x) => 'KES ' + Number(x || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const fmtDate = (k) => { if (!k) return ''; const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short', year: '2-digit' }); };
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmtDate = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; }; // v5.12: DD-MMM-YY
     const pad = (n) => String(n).padStart(2, '0');
 
     let data = null;        // last listExpenses reply (+ cachedAt)
@@ -437,6 +438,7 @@
         const X = window.XLSX;
         const rows = exportRows().map((r) => ({ ...r, Date: (() => { const [y, m, d] = r.Date.split('-').map(Number); return new Date(y, m - 1, d); })() }));
         const ws = X.utils.json_to_sheet(rows, { cellDates: true });
+        Object.keys(ws).forEach((k) => { if (k[0] !== '!' && ws[k].t === 'd') ws[k].z = 'dd-mmm-yy'; }); // v5.12: DD-MMM-YY
         ws['!cols'] = Object.keys(rows[0]).map((k) => ({ wch: Math.min(40, Math.max(10, k.length + 2)) }));
         const wb = X.utils.book_new();
         X.utils.book_append_sheet(wb, ws, 'Expenses');

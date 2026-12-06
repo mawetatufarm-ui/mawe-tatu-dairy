@@ -34,7 +34,8 @@
     const $ = (s) => document.querySelector(s);
     const show = (el, v) => el && el.classList.toggle('hidden', !v);
     const money = (x) => Number(x || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const fmt = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmt = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; }; // v5.12: DD-MMM-YY
     const monthName = (k) => { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); };
     let last = null; // the last report shown
 
@@ -154,8 +155,15 @@
       return loaded[url];
     }
     const fileName = (ext) => `Mawe_Tatu_payments_${last.from}_to_${last.to}${$('#payrep-customer').value !== 'ALL' ? '_' + last.customers[0].name.replace(/[^A-Za-z0-9]+/g, '_') : ''}.${ext}`;
+    /** v5.12: a real date cell for Excel, shown as DD-MMM-YY. */
+    const xlDate = (k) => { if (!k) return ''; const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+    const dateSheet = (X, aoa) => {
+      const ws = X.utils.aoa_to_sheet(aoa, { cellDates: true });
+      Object.keys(ws).forEach((k) => { if (k[0] !== '!' && ws[k].t === 'd') ws[k].z = 'dd-mmm-yy'; });
+      return ws;
+    };
     function lineRows() {
-      return last.customers.flatMap((c) => c.lines.map((l) => [l.date, c.name, c.customerId, l.paymentId, l.cash, l.mpesa, l.other, l.total, l.receiptRef, l.status, l.linkedSaleId, l.note]));
+      return last.customers.flatMap((c) => c.lines.map((l) => [xlDate(l.date), c.name, c.customerId, l.paymentId, l.cash, l.mpesa, l.other, l.total, l.receiptRef, l.status, l.linkedSaleId, l.note]));
     }
 
     async function toExcel() {
@@ -171,7 +179,7 @@
           ['Customer', 'ID', 'Payments', 'Cash (KES)', 'M-Pesa (KES)', 'Other (KES)', 'Received (KES)', 'of which Pending (KES)', 'Disputed (KES)']]
           .concat(last.customers.map((c) => [c.name, c.customerId, c.totals.count, c.totals.cash, c.totals.mpesa, c.totals.other, c.totals.received, c.totals.pending, c.totals.disputed]));
         X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(head), 'Summary');
-        X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Date', 'Customer', 'ID', 'Payment', 'Cash (KES)', 'M-Pesa (KES)', 'Other (KES)', 'Total (KES)', 'Receipt / M-Pesa code', 'Status', 'For sale', 'Note']].concat(lineRows())), 'Payments');
+        X.utils.book_append_sheet(wb, dateSheet(X, [['Date', 'Customer', 'ID', 'Payment', 'Cash (KES)', 'M-Pesa (KES)', 'Other (KES)', 'Total (KES)', 'Receipt / M-Pesa code', 'Status', 'For sale', 'Note']].concat(lineRows())), 'Payments');
         if (last.months.length) X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Month', 'Payments', 'Cash (KES)', 'M-Pesa (KES)', 'Other (KES)', 'Received (KES)', 'Disputed (KES)']]
           .concat(last.months.map((m) => [m.month, m.count, m.cash, m.mpesa, m.other, m.received, m.disputed]))), 'By month');
         X.writeFile(wb, fileName('xlsx'));

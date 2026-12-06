@@ -65,6 +65,9 @@
     milking: ['Lactating', 'Dry', 'N/A'],
     pregnancy: ['Open', 'In-calf', 'N/A'],
     semenType: ['', 'Conventional', 'Sexed'],
+    // v5.12: horns. bornPolled is the genetic fact (never changed by debudding); hornsNow is the animal's state today.
+    bornPolled: ['', 'Yes', 'No'],
+    hornsNow: ['', 'Horned', 'No horns (polled)', 'Debudded', 'Dehorned', 'Scurs'],
   });
 
   // Categories that can only be one sex.
@@ -80,6 +83,7 @@
     'milkingStatus', 'pregnancyStatus', 'pregnancySireId',
     'aiCode', 'semenSupplier', 'semenType', 'notes',
     'clientId', 'updatedBy', 'deviceId', 'createdAt', 'updatedAt',
+    'bornPolled', 'hornsNow', 'weanedOn', // v5.12
   ]);
 
   /* ==================================================================
@@ -457,6 +461,9 @@
         semenSupplier: t(raw.semenSupplier).slice(0, 60),
         semenType: t(raw.semenType),
         notes: t(raw.notes).slice(0, 500),
+        bornPolled: t(raw.bornPolled),   // v5.12
+        hornsNow: t(raw.hornsNow),
+        weanedOn: t(raw.weanedOn),
       };
 
       // --- Identity ---
@@ -484,7 +491,7 @@
       if (!OPTIONS.breed.includes(d.breed)) errors.push('Choose a breed.');
 
       // --- Dates (all optional, none in the future) ---
-      for (const [field, name] of [['dateOfBirth', 'Date of birth'], ['purchaseDate', 'Purchase date'], ['statusDate', 'Status date']]) {
+      for (const [field, name] of [['dateOfBirth', 'Date of birth'], ['purchaseDate', 'Purchase date'], ['statusDate', 'Status date'], ['weanedOn', 'Weaned on']]) {
         if (!d[field]) continue;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(d[field])) errors.push(`${name} is not a valid date.`);
         else if (d[field] > today) errors.push(`${name} cannot be in the future.`);
@@ -514,7 +521,12 @@
           else d.salePrice = Math.round(price);
         }
         d.aiCode = ''; d.semenSupplier = ''; d.semenType = '';
+        // v5.12: horns and weaning.
+        if (!OPTIONS.bornPolled.includes(d.bornPolled)) errors.push('Choose whether the animal was born polled.');
+        if (!OPTIONS.hornsNow.includes(d.hornsNow)) errors.push('Choose the horn status.');
+        if (d.weanedOn && d.dateOfBirth && d.weanedOn < d.dateOfBirth) errors.push('Weaned on cannot be before the date of birth.');
       } else {
+        d.bornPolled = ''; d.hornsNow = ''; d.weanedOn = '';
         Object.assign(d, { source: '', purchaseDate: '', status: 'Reference', statusDate: '', salePrice: '', statusNote: '' });
         if (d.category !== 'AI bull') { d.aiCode = ''; d.semenSupplier = ''; d.semenType = ''; }
         if (!OPTIONS.semenType.includes(d.semenType)) errors.push('Choose a semen type.');
@@ -628,6 +640,8 @@
       if (a.milkingStatus === 'Dry') out.push(badge('Dry', 'bg-slate-100 text-slate-600'));
       if (a.pregnancyStatus === 'In-calf') out.push(badge('In-calf', 'bg-calf-100 text-calf-700'));
       if (a.category === 'AI bull' && a.aiCode) out.push(badge(a.aiCode, 'bg-sky-100 text-sky-800'));
+      if (a.bornPolled === 'Yes') out.push(badge('Polled', 'bg-amber-50 text-amber-900'));       // v5.12
+      if (a.hornsNow === 'Debudded' || a.hornsNow === 'Dehorned') out.push(badge(a.hornsNow, 'bg-slate-100 text-slate-600'));
       return out.join('');
     }
 
@@ -710,7 +724,7 @@
       'animalId', 'name', 'sex', 'category', 'breed', 'breedNote', 'dateOfBirth', 'source',
       'purchaseDate', 'damId', 'sireId', 'status', 'statusDate', 'salePrice', 'statusNote',
       'milkingStatus', 'pregnancyStatus', 'pregnancySireId', 'aiCode', 'semenSupplier',
-      'semenType', 'notes',
+      'semenType', 'notes', 'bornPolled', 'hornsNow', 'weanedOn',
     ];
     const field = (name) => $(`#hf-${name}`);
 
@@ -760,6 +774,7 @@
       show($('#hfg-female'), breedingFemale);
       show($('#hfg-pregnancySire'), breedingFemale && field('pregnancyStatus').value === 'In-calf');
       show($('#hfg-ai'), !farm && category === 'AI bull');
+      show($('#hfg-horns'), farm);  // v5.12
 
       // Live pedigree warning for the current pregnancy.
       const warn = breedingFemale && field('pregnancyStatus').value === 'In-calf'
@@ -821,22 +836,24 @@
       fillSelect(field('milkingStatus'), OPTIONS.milking, values.milkingStatus || 'N/A');
       fillSelect(field('pregnancyStatus'), OPTIONS.pregnancy, values.pregnancyStatus || 'Open');
       fillSelect(field('semenType'), OPTIONS.semenType.map((v) => [v, v || 'Not recorded']), values.semenType || '');
+      fillSelect(field('bornPolled'), OPTIONS.bornPolled.map((v) => [v, v || 'Not known']), values.bornPolled || '');
+      fillSelect(field('hornsNow'), OPTIONS.hornsNow.map((v) => [v, v || 'Not recorded']), values.hornsNow || '');
       fillParentSelects(values.animalId, values);
 
       for (const name of ['animalId', 'name', 'breedNote', 'dateOfBirth', 'purchaseDate', 'statusDate',
-        'salePrice', 'statusNote', 'aiCode', 'semenSupplier', 'notes']) {
+        'salePrice', 'statusNote', 'aiCode', 'semenSupplier', 'notes', 'weanedOn']) {
         field(name).value = values[name] ?? '';
       }
       field('dobApprox').checked = values.dobApprox === true;
       const today = todayLocal();
-      ['dateOfBirth', 'purchaseDate', 'statusDate'].forEach((n) => { field(n).max = today; });
+      ['dateOfBirth', 'purchaseDate', 'statusDate', 'weanedOn'].forEach((n) => { field(n).max = today; });
 
       // Offspring and last-change line for existing animals.
       const meta = $('#herd-form-meta');
       if (a) {
         const kids = offspringOf(a.animalId);
         const kidsText = kids.length ? `Offspring: ${kids.map((k) => `${k.name} (${k.animalId})`).join(', ')}` : 'No offspring recorded.';
-        const changed = a.updatedAt ? `Last changed ${new Date(a.updatedAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })}${a.updatedBy && a.updatedBy !== 'seed' ? ` by ${a.updatedBy}` : ''}.` : '';
+        const changed = a.updatedAt ? `Last changed ${(() => { const u = new Date(a.updatedAt); const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; return `${String(u.getDate()).padStart(2, '0')}-${M[u.getMonth()]}-${String(u.getFullYear()).slice(2)}`; })()}${a.updatedBy && a.updatedBy !== 'seed' ? ` by ${a.updatedBy}` : ''}.` : '';
         meta.innerHTML = `<p>${esc(kidsText)}</p><p>${esc(changed)}</p>${a.lastError && a.syncStatus === SYNC_STATUS.FAILED ? `<p class="text-red-600">${esc(a.lastError)}</p>` : ''}`;
       } else {
         meta.innerHTML = '';

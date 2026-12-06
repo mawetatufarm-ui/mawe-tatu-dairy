@@ -305,7 +305,7 @@
           <div id="mu-days" class="bg-white rounded-xl shadow-sm p-3 overflow-x-auto"></div>
         </div>
         <div>
-          <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-2 px-1">Recent on this phone</h3>
+          <h3 class="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-2 px-1">Recent entries (all phones)</h3>
           <ul id="mu-recent" class="space-y-2"></ul>
         </div>
       </div>
@@ -313,6 +313,8 @@
 
     <!-- ===================== PANEL 2: CALF FEED TRACKER ===================== -->
     <section id="panel-calf" role="tabpanel" aria-labelledby="tab-calf" class="hidden panel-enter">
+      <!-- v5.12: weaning plan and debudding reminders (weaning.js) -->
+      <div id="cv-care" class="hidden bg-white rounded-2xl shadow-sm p-4 mb-3"></div>
       <!-- growth.js switches Feeding / Growth -->
       <div class="grid grid-cols-2 gap-2 mb-3" role="group" aria-label="Calves view">
         <button type="button" class="cv-view-btn rounded-xl py-2.5 text-sm font-bold shadow-sm bg-calf-600 text-white" data-view="feed" aria-pressed="true">Feeding</button>
@@ -329,6 +331,8 @@
                   class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base bg-white focus:outline-none focus:ring-2 focus:ring-calf-500">
             <option value="">Loading herd…</option>
           </select>
+          <!-- v5.12: today's weaning plan for the chosen calf (weaning.js) -->
+          <p id="calf-plan" class="hidden mt-2 text-sm rounded-lg px-3 py-2 bg-calf-50 text-calf-700"></p>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
@@ -342,10 +346,18 @@
             </select>
           </div>
           <div>
-            <label for="calf-quantity" class="block text-sm font-medium mb-1">Quantity (KG)</label>
-            <input id="calf-quantity" name="quantityKg" type="number" required min="0.1" max="50" step="0.1"
-                   inputmode="decimal" placeholder="0.0"
-                   class="w-full rounded-xl border border-slate-300 px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-calf-500" />
+            <label for="calf-quantity" class="block text-sm font-medium mb-1">Quantity</label>
+            <div class="flex gap-2">
+              <input id="calf-quantity" name="quantityKg" type="number" required min="0.1" max="50" step="0.1"
+                     inputmode="decimal" placeholder="0.0"
+                     class="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-3 text-base focus:outline-none focus:ring-2 focus:ring-calf-500" />
+              <!-- v5.12: milk in litres (default) or kg; pellets and hay in kg -->
+              <select id="calf-unit" name="unit" aria-label="Unit"
+                      class="w-[4.5rem] rounded-xl border border-slate-300 px-2 py-3 text-base bg-white focus:outline-none focus:ring-2 focus:ring-calf-500">
+                <option value="L">L</option>
+                <option value="kg">kg</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -380,6 +392,7 @@
           <p class="text-xs text-slate-500">Type the weights of the animals you weighed; leave the others blank. For old weights, set the date first.</p>
           <ul id="gw-rows" class="divide-y-0"></ul>
           <label class="flex items-center gap-2 text-sm text-slate-600"><input id="gw-all" type="checkbox" class="h-4 w-4" /> Include cows and bulls</label>
+          <label class="flex items-center gap-2 text-sm text-slate-600"><input id="gw-sold" type="checkbox" class="h-4 w-4" /> Include sold animals (past weights, e.g. birth weights)</label>
           <input id="gw-notes" type="text" maxlength="300" class="hf-input" placeholder="Notes (optional)" aria-label="Notes" />
           <p id="gw-error" class="hidden text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert"></p>
           <button type="submit" class="w-full rounded-xl bg-calf-600 hover:bg-calf-700 text-white font-bold py-3 shadow">Save weights</button>
@@ -521,6 +534,26 @@
               <input id="hf-statusNote" type="text" maxlength="120" class="hf-input" />
             </div>
           </div>
+        </div>
+
+        <!-- Horns and weaning (farm animals, v5.12) -->
+        <div id="hfg-horns" class="space-y-3">
+          <p class="hf-section">Horns &amp; weaning</p>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label for="hf-bornPolled" class="hf-label">Born polled (no horn buds)</label>
+              <select id="hf-bornPolled" class="hf-input"></select>
+            </div>
+            <div>
+              <label for="hf-hornsNow" class="hf-label">Horns now</label>
+              <select id="hf-hornsNow" class="hf-input"></select>
+            </div>
+            <div id="hfg-weanedOn" class="col-span-2">
+              <label for="hf-weanedOn" class="hf-label">Weaned on (milk stopped)</label>
+              <input id="hf-weanedOn" type="date" class="hf-input" />
+            </div>
+          </div>
+          <p class="text-[11px] text-slate-500">"Born polled" is the calf's genetics and stays as recorded. "Horns now" changes to Debudded or Dehorned when you record that in Herd → Health.</p>
         </div>
 
         <!-- Milking and pregnancy (cows and heifers) -->
@@ -689,11 +722,12 @@
           <div class="grid grid-cols-2 gap-3">
             <div><label for="hl-type" class="hf-label">What</label>
               <select id="hl-type" class="hf-input"><option>Treatment</option><option>Vaccination</option><option>Deworming</option><option>Spraying / dipping</option>
-                <option>Mastitis check (CMT)</option><option>Vet visit</option><option>Other</option></select></div>
+                <option>Mastitis check (CMT)</option><option>Vet visit</option><option>Debudding / dehorning</option><option>Other</option></select></div>
             <div><label for="hl-date" class="hf-label">Date (first day)</label><input id="hl-date" type="date" class="hf-input" /></div>
           </div>
           <div><label for="hl-animal" class="hf-label">Animal</label><select id="hl-animal" class="hf-input"></select></div>
-          <div id="hl-condition-wrap"><label for="hl-condition" class="hf-label">Problem / diagnosis</label>
+          <p id="hl-polled-note" class="hidden text-xs text-amber-900 bg-amber-50 rounded-lg px-3 py-2"></p>
+          <div id="hl-condition-wrap"><label id="hl-condition-label" for="hl-condition" class="hf-label">Problem / diagnosis</label>
             <input id="hl-condition" type="text" maxlength="80" list="hl-condition-list" class="hf-input" placeholder="e.g. Mastitis" /><datalist id="hl-condition-list"></datalist></div>
           <div id="hl-drug-wrap" class="grid grid-cols-2 gap-3">
             <div><label id="hl-drug-label" for="hl-drug" class="hf-label">Drug</label><input id="hl-drug" type="text" maxlength="80" list="hl-drug-list" class="hf-input" /><datalist id="hl-drug-list"></datalist></div>
@@ -1510,6 +1544,30 @@
     </form>
   </div>
 
+  <!-- Edit a milk use entry (milkuse.js, v5.12) -->
+  <div id="mu-edit" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="mu-edit-title">
+    <form id="mu-edit-form" class="bg-white w-full max-w-md rounded-t-2xl p-5 space-y-3 max-h-[90vh] overflow-y-auto" novalidate autocomplete="off">
+      <div class="flex items-center justify-between">
+        <h2 id="mu-edit-title" class="text-base font-bold text-farm-800">Edit milk use</h2>
+        <button type="button" id="mu-edit-close" class="text-slate-400 text-2xl leading-none px-1" aria-label="Close">&times;</button>
+      </div>
+      <p id="mue-info" class="text-xs text-slate-500"></p>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="col-span-2"><label for="mue-date" class="hf-label">Date</label><input id="mue-date" type="date" class="hf-input" /></div>
+        <div><label for="mue-home" class="hf-label">Home use (L)</label><input id="mue-home" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
+        <div><label for="mue-spoilt" class="hf-label">Spoilt / spilt (L)</label><input id="mue-spoilt" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
+        <div><label for="mue-rejected" class="hf-label">Rejected by buyer (L)</label><input id="mue-rejected" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
+        <div><label for="mue-other" class="hf-label">Other (L)</label><input id="mue-other" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
+        <div class="col-span-2"><label for="mue-buyer" class="hf-label">Buyer (if rejected)</label><input id="mue-buyer" type="text" maxlength="80" list="mu-buyer-list" class="hf-input" /></div>
+        <div class="col-span-2"><label for="mue-why" class="hf-label">Why (spoilt, rejected…)</label><input id="mue-why" type="text" maxlength="120" class="hf-input" /></div>
+        <div class="col-span-2"><label for="mue-notes" class="hf-label">Notes</label><input id="mue-notes" type="text" maxlength="300" class="hf-input" /></div>
+        <div id="mue-reason-wrap" class="col-span-2"><label for="mue-reason" class="hf-label">Reason for the change</label><input id="mue-reason" type="text" maxlength="300" class="hf-input" placeholder="e.g. the 12 L was on 29 Nov, not 28 Nov" /></div>
+      </div>
+      <p id="mue-error" class="hidden text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert"></p>
+      <button type="submit" class="w-full rounded-xl bg-farm-700 hover:bg-farm-800 text-white font-bold py-3 shadow">Save changes</button>
+    </form>
+  </div>
+
   <!-- Users (owners only, app.js v5.11) -->
   <div id="users-sheet" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby="users-title">
     <div class="bg-white w-full max-w-md rounded-t-2xl p-5 space-y-3 max-h-[90vh] overflow-y-auto">
@@ -1589,6 +1647,7 @@
   <script src="health.js" defer></script>
   <script src="milkuse.js" defer></script>
   <script src="growth.js" defer></script>
+  <script src="weaning.js" defer></script>
   <script src="payreport.js" defer></script>
   <script src="reports.js" defer></script>
   <script src="app.js" defer></script>

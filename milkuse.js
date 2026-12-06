@@ -48,7 +48,7 @@
   });
   const SESSIONS = ['Morning', 'Afternoon', 'Evening'];
   const LACTO = [1.026, 1.032];  // same as MU_RULES.lactometer in MilkUse.gs
-  const KG_PER_LITRE = 1.03;     // calf milk is logged in kg (as SalesReports.gs)
+  const KG_PER_LITRE = 1.03;     // v5.12: calf milk is in litres; only entries marked kg are converted (as SalesReports.gs)
   const DROP = 0.2;              // flag a cow whose 7-day average fell by 20%+
 
   function create(deps) {
@@ -60,8 +60,11 @@
     const r1 = (x) => Math.round(x * 10) / 10;
     const L = (x) => `${r1(x || 0).toLocaleString('en-KE', { maximumFractionDigits: 1 })} L`;
     const addDays = (k, d) => { const [y, m, dd] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, dd + d)).toISOString().slice(0, 10); };
-    const short = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2) + ' ' + d; };
-    const fmt = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }); };
+    // v5.12: dates as DD-MMM-YY (e.g. 02-Dec-26) everywhere.
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmt = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; };
+    const short = fmt;
+    const calfLitres = (c) => (c.unit === 'kg' ? (Number(c.quantityKg) || 0) / KG_PER_LITRE : (Number(c.quantityKg) || 0)); // v5.12: calf milk in litres unless kg
 
     let milk = [], calves = [], sales = [], returns = [], uses = [], checks = [], animals = [], customers = [];
     let server = null;
@@ -146,7 +149,7 @@
       const produced = milk.filter((m) => m.date === date).reduce((t, m) => t + (m.litres || 0), 0);
       const sold = sales.filter((s) => s.date === date && s.transactionType !== 'Balance B/F').reduce((t, s) => t + (Number(s.litres) || 0), 0)
         - returns.filter((x) => x.date === date).reduce((t, x) => t + (Number(x.litresReturned) || 0), 0);
-      const calf = calves.filter((c) => c.date === date && c.feedType === 'Milk').reduce((t, c) => t + (Number(c.quantityKg) || 0), 0) / KG_PER_LITRE;
+      const calf = calves.filter((c) => c.date === date && c.feedType === 'Milk').reduce((t, c) => t + calfLitres(c), 0);
       const health = getHealth && getHealth();
       const withheld = date === todayLocal() && health ? milk.filter((m) => m.date === date && health.withdrawalFor(m.cowId)).reduce((t, m) => t + m.litres, 0) : 0;
       const u = uses.filter((x) => x.date === date && !x.voided);
@@ -177,24 +180,113 @@
       $('#mu-buyer-list').innerHTML = customers.filter((c) => c.status !== 'Inactive').map((c) => `<option value="${esc(c.name)}"></option>`).join('');
       // Daily balance from the sheet.
       const days = (server && server.days) || [];
+      const today = todayLocal();
+      // v5.12: today's row is marked "so far" (the evening milking is often not in yet, and today's
+      // leftover milk is sold tomorrow); a running total shows that carry-overs between days cancel out.
+      const shown = days.slice(0, 7);
+      const done = shown.filter((d) => d.date !== today);
+      const tot = done.reduce((t, d) => ({ p: t.p + d.produced, u: t.u + d.unaccounted }), { p: 0, u: 0 });
       $('#mu-days').innerHTML = days.length ? `<table class="w-full text-[11px] whitespace-nowrap"><thead><tr class="text-slate-500 text-right"><th class="text-left font-semibold">Day</th><th>Made</th><th>Sold</th><th>Calf</th><th>Home</th><th>Held</th><th>Lost</th><th>Left</th></tr></thead>
-        <tbody>${days.slice(0, 7).map((d) => `<tr class="text-right border-t border-slate-100 ${d.note ? 'bg-amber-50' : ''}"><td class="text-left py-1">${esc(short(d.date))}</td><td>${r1(d.produced)}</td><td>${r1(d.sold)}</td><td>${r1(d.calves)}</td>
-          <td>${r1(d.home)}</td><td>${d.withheld ? r1(d.withheld) : ''}</td><td>${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td class="${d.note ? 'text-amber-800 font-semibold' : ''}">${r1(d.unaccounted)}</td></tr>`).join('')}</tbody></table>
-        <p class="text-[10px] text-slate-400 mt-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Left = unaccounted.</p>
-        ${days.slice(0, 7).some((d) => d.note) ? `<p class="text-xs text-amber-800 mt-1">${esc(days.slice(0, 7).find((d) => d.note).note)}</p>` : ''}`
+        <tbody>${shown.map((d) => { const so = d.date === today; return `<tr class="text-right border-t border-slate-100 ${so ? 'text-slate-400' : d.note ? 'bg-amber-50' : ''}"><td class="text-left py-1">${esc(short(d.date))}${so ? ' <span class="italic">so far</span>' : ''}</td><td>${r1(d.produced)}</td><td>${r1(d.sold)}</td><td>${r1(d.calves)}</td>
+          <td>${r1(d.home)}</td><td>${d.withheld ? r1(d.withheld) : ''}</td><td>${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td class="${d.note && !so ? 'text-amber-800 font-semibold' : ''}">${r1(d.unaccounted)}</td></tr>`; }).join('')}</tbody></table>
+        <p class="text-[10px] text-slate-400 mt-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Left = unaccounted. Today is not complete until the evening milking and the day's sales are in.</p>
+        ${done.length > 1 ? `<p class="text-xs mt-1 ${tot.p > 0 && Math.abs(tot.u) > tot.p * 0.05 ? 'text-amber-800 font-semibold' : 'text-farm-800'}">Over these ${done.length} days: ${r1(tot.u)} L unaccounted${tot.p > 0 ? ` (${Math.round(tot.u / tot.p * 100)}% of ${r1(tot.p)} L)` : ''}. Milk kept overnight and sold the next day shows as + one day and − the next; over several days they cancel out, so judge losses on this total.</p>` : ''}
+        ${done.some((d) => d.note) ? `<p class="text-xs text-amber-800 mt-1">${esc(done.find((d) => d.note).note)}</p>` : ''}`
         : '<p class="text-xs text-slate-400">The balance from the sheet appears here when online.</p>';
       // Recent entries on this phone.
-      const recent = uses.map((u) => ({ ...u, kind: 'use' })).concat(checks.map((c) => ({ ...c, kind: 'check' })))
-        .filter((x) => !x.voided).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 8);
+      const recent = useList().map((u) => ({ ...u, kind: 'use' })).concat(checks.filter((c) => !c.voided).map((c) => ({ ...c, kind: 'check' })))
+        .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12);
       $('#mu-recent').innerHTML = recent.length ? recent.map((x) => {
         const what = x.kind === 'use' ? [['home', x.homeL], ['spoilt', x.spoiltL], ['rejected', x.rejectedL], ['other', x.otherL]].filter((p) => Number(p[1]) > 0).map((p) => `${p[0]} ${L(p[1])}`).join(' · ') +
           (x.buyer ? ` (${esc(x.buyer)})` : '') : `${esc(x.test)}${x.reading !== '' && x.reading !== undefined ? ' ' + esc(x.reading) : ''}${x.result ? ' · ' + esc(x.result) : ''} · ${esc(x.sample === 'Bulk' ? 'bulk' : nameOf(x.sample))}`;
         const pending = x.syncStatus !== SYNC_STATUS.SYNCED;
         return `<li class="flex items-center justify-between gap-3 bg-white rounded-xl px-4 py-2 shadow-sm text-xs">
           <span class="min-w-0"><b>${esc(fmt(x.date))}</b> · ${x.kind === 'use' ? 'Use' : 'Check'}: ${what}${x.result === 'Fail' ? ' <span class="text-red-700 font-semibold">FAIL</span>' : ''}${pending ? ' <span class="text-amber-700">(not uploaded)</span>' : ''}</span>
-          <button type="button" class="mu-del shrink-0 text-slate-400 hover:text-red-600" data-kind="${x.kind}" data-id="${esc(x.clientId)}">${pending ? 'Delete' : 'Cancel'}</button></li>`;
-      }).join('') : '<li class="text-xs text-slate-400 px-1">Nothing entered on this phone yet.</li>';
+          <span class="flex gap-3 shrink-0">${x.kind === 'use' ? `<button type="button" class="mu-edit font-semibold text-farm-700" data-id="${esc(x.clientId)}">Edit</button>` : ''}
+          <button type="button" class="mu-del text-slate-400 hover:text-red-600" data-kind="${x.kind}" data-id="${esc(x.clientId)}">${pending ? 'Delete' : 'Cancel'}</button></span></li>`;
+      }).join('') : '<li class="text-xs text-slate-400 px-1">Nothing entered yet.</li>';
       updateQuality();
+    }
+
+    /**
+     * v5.12: milk use entries from every phone (the sheet's last 45 days) plus this phone's. A change made on
+     * this phone that has not reached the sheet yet wins; cancelled ones are left out.
+     */
+    function useList() {
+      const local = new Map(uses.map((u) => [u.clientId, u]));
+      const out = [];
+      ((server && server.uses) || []).forEach((s) => {
+        const l = local.get(s.clientId);
+        if (l && l.voided) return;
+        if (s.voided) return;
+        out.push(l && (l.syncStatus !== SYNC_STATUS.SYNCED || l.corrected) ? { ...s, ...l, syncStatus: l.syncStatus } : { ...s, syncStatus: SYNC_STATUS.SYNCED });
+        local.delete(s.clientId);
+      });
+      local.forEach((l) => { if (!l.voided) out.push(l); });
+      return out;
+    }
+
+    /* ---------- edit a use entry (v5.12) ---------- */
+    let editingUse = null;
+    function openUseEdit(clientId) {
+      const x = useList().find((u) => u.clientId === clientId);
+      if (!x) return;
+      editingUse = x;
+      const pending = x.syncStatus !== SYNC_STATUS.SYNCED;
+      $('#mue-info').textContent = `${x.useId || ''} · ${fmt(x.date)}${pending ? ' · not uploaded yet' : ' · in the sheet: the old values are kept in Record_Changes'}`;
+      $('#mue-date').value = x.date; $('#mue-date').max = todayLocal();
+      [['#mue-home', 'homeL'], ['#mue-spoilt', 'spoiltL'], ['#mue-rejected', 'rejectedL'], ['#mue-other', 'otherL']].forEach(([s, k]) => { $(s).value = x[k] === '' || x[k] === undefined || x[k] === null || Number(x[k]) === 0 ? '' : x[k]; });
+      $('#mue-buyer').value = x.buyer || ''; $('#mue-why').value = x.reason || ''; $('#mue-notes').value = x.notes || ''; $('#mue-reason').value = '';
+      show($('#mue-reason-wrap'), !pending);
+      setError('#mue-error', '');
+      show($('#mu-edit'), true);
+    }
+    function closeUseEdit() { editingUse = null; show($('#mu-edit'), false); }
+    async function saveUseEdit(e) {
+      e.preventDefault();
+      setError('#mue-error', '');
+      const x = editingUse;
+      if (!x) return;
+      const next = { date: $('#mue-date').value, buyer: $('#mue-buyer').value.trim().slice(0, 80), reason: $('#mue-why').value.trim().slice(0, 120), notes: $('#mue-notes').value.trim().slice(0, 300) };
+      for (const [k, s] of [['homeL', '#mue-home'], ['spoiltL', '#mue-spoilt'], ['rejectedL', '#mue-rejected'], ['otherL', '#mue-other']]) {
+        const raw = $(s).value.trim();
+        next[k] = raw === '' ? '' : num(raw);
+        if (raw !== '' && (next[k] === null || next[k] < 0 || next[k] > 500)) { setError('#mue-error', 'Litres must be between 0 and 500.'); return; }
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(next.date) || next.date > todayLocal()) { setError('#mue-error', 'Pick the date (not in the future).'); return; }
+      if (!['homeL', 'spoiltL', 'rejectedL', 'otherL'].some((k) => next[k] > 0)) { setError('#mue-error', 'At least one amount is needed. To remove the entry, use Cancel instead.'); return; }
+      if (next.rejectedL > 0 && !next.buyer) { setError('#mue-error', 'Which buyer rejected the milk?'); return; }
+      if (!(next.rejectedL > 0)) next.buyer = '';
+      const changes = {};
+      Object.keys(next).forEach((k) => {
+        const a = next[k], b = x[k];
+        const eq = ['homeL', 'spoiltL', 'rejectedL', 'otherL'].includes(k) ? Number(a || 0) === Number(b || 0) : String(a ?? '') === String(b ?? '');
+        if (!eq) changes[k] = a;
+      });
+      if (!Object.keys(changes).length) { setError('#mue-error', 'Nothing was changed.'); return; }
+      const mine = await db[USE].where('clientId').equals(x.clientId).first();
+      const now = new Date().toISOString();
+      if (mine && mine.syncStatus !== SYNC_STATUS.SYNCED) {
+        await db[USE].update(mine.id, { ...changes, updatedAt: now });
+        toast('Entry changed');
+      } else {
+        const why = $('#mue-reason').value.trim();
+        if (!why) { setError('#mue-error', 'Give a reason for the change (it is kept with the record).'); return; }
+        await queueCorrection({ sheet: 'Milk_Use', id: x.useId, changes, void: false, reason: why.slice(0, 300) });
+        await mirrorUse(x, { ...changes, corrected: true, updatedAt: now });
+        toast('Changed: the sheet is corrected with the next sync');
+      }
+      closeUseEdit();
+    }
+    /** Show a correction at once: this phone's copy if it has one, and the cached sheet list. */
+    async function mirrorUse(x, patch) {
+      const mine = await db[USE].where('clientId').equals(x.clientId).first();
+      if (mine) await db[USE].update(mine.id, patch);
+      if (server && server.uses) {
+        server.uses = server.uses.map((u) => (u.clientId === x.clientId ? { ...u, ...patch } : u));
+        await db.kv.put({ key: 'milkUseList', value: server });
+      }
+      renderUse();
     }
 
     function nextId(prefix, date, list, field) {
@@ -277,8 +369,17 @@
 
     async function deleteEntry(kind, clientId) {
       const store = kind === 'use' ? USE : QUALITY;
-      const x = await db[store].where('clientId').equals(clientId).first();
+      const x = (await db[store].where('clientId').equals(clientId).first()) || (kind === 'use' ? useList().find((u) => u.clientId === clientId) : null);
       if (!x) return;
+      if (!x.id) { // v5.12: an entry made on another phone (from the sheet's list)
+        const reason = prompt(`Cancel this milk use entry (${fmt(x.date)})? It stays in the sheet marked Void.\n\nReason:`);
+        if (reason === null) return;
+        if (!reason.trim()) { toast('A reason is needed to cancel', 'error'); return; }
+        await queueCorrection({ sheet: 'Milk_Use', id: x.useId, changes: {}, void: true, reason: reason.trim().slice(0, 300) });
+        await mirrorUse(x, { voided: true });
+        toast('Cancelled: uploads with the next sync', 'info');
+        return;
+      }
       if (x.syncStatus !== SYNC_STATUS.SYNCED) {
         if (!confirm('Delete this entry? It has not been uploaded yet.')) return;
         await db[store].delete(x.id);
@@ -298,7 +399,7 @@
       try {
         const r = await callServer({ action: 'listMilkUse', days: 14 });
         if (!Array.isArray(r.days)) throw new Error('reply has no balance');
-        server = { days: r.days, checks: r.checks || [], serverTime: r.serverTime };
+        server = { days: r.days, checks: r.checks || [], uses: Array.isArray(r.uses) ? r.uses : [], serverTime: r.serverTime };
         await db.kv.put({ key: 'milkUseList', value: server });
         renderUse();
         if (loud) toast('Milk balance updated', 'info');
@@ -431,7 +532,15 @@
       $('#mq-test').addEventListener('change', updateQuality);
       $('#mq-reading').addEventListener('input', updateQuality);
       $('#mu-refresh').addEventListener('click', () => refresh(true));
-      $('#mu-recent').addEventListener('click', (e) => { const b = e.target.closest('.mu-del'); if (b) deleteEntry(b.dataset.kind, b.dataset.id); });
+      $('#mu-recent').addEventListener('click', (e) => {
+        const ed = e.target.closest('.mu-edit');
+        if (ed) { openUseEdit(ed.dataset.id); return; }
+        const b = e.target.closest('.mu-del'); if (b) deleteEntry(b.dataset.kind, b.dataset.id);
+      });
+      // v5.12: edit a milk use entry.
+      $('#mu-edit-form').addEventListener('submit', saveUseEdit);
+      $('#mu-edit-close').addEventListener('click', closeUseEdit);
+      $('#mu-edit').addEventListener('click', (e) => { if (e.target.id === 'mu-edit') closeUseEdit(); });
       const watch = (q, set) => Dexie.liveQuery(q).subscribe({ next: (r) => { set(r); renderSummary(); renderUse(); }, error: (er) => console.error('Milk use query failed:', er) });
       watch(() => db.milk_logs.toArray(), (r) => { milk = r.filter((m) => !m.voided); });
       watch(() => db.calf_logs.toArray(), (r) => { calves = r; });

@@ -45,7 +45,7 @@
    *     (the form suggests 90 days for deworming, 7 for spraying); due until a newer one of that kind.
    *   • 2+ mastitis cases (treatment for mastitis or a positive CMT) in 12 months = repeat mastitis.
    */
-  var HLTH_TYPES = ['Treatment', 'Vaccination', 'Deworming', 'Spraying / dipping', 'Mastitis check (CMT)', 'Vet visit', 'Other'];
+  var HLTH_TYPES = ['Treatment', 'Vaccination', 'Deworming', 'Spraying / dipping', 'Mastitis check (CMT)', 'Vet visit', 'Debudding / dehorning', 'Other']; // v5.12: debudding
   var HLTH_ROUTINE = ['Vaccination', 'Deworming', 'Spraying / dipping'];
   var HLTH_SUGGEST_NEXT = { 'Deworming': 90, 'Spraying / dipping': 7 };
   var HLTH_DUE_DAYS = 21;
@@ -141,16 +141,20 @@
   const CONDITIONS = ['Mastitis', 'Milk fever', 'East Coast Fever (ECF)', 'Anaplasmosis', 'Babesiosis (redwater)', 'Pneumonia', 'Diarrhoea / scours', 'Foot rot / lameness',
     'Bloat', 'Retained placenta', 'Metritis', 'Wound', 'Eye infection', 'Worms', 'Ticks', 'Lumpy skin disease', 'Other'];
   const COST_CATEGORY = { 'Treatment': 'Drugs & dewormers', 'Vet visit': 'Vet services', 'Vaccination': 'Vaccines', 'Deworming': 'Drugs & dewormers',
-    'Spraying / dipping': 'Acaricides & spraying', 'Mastitis check (CMT)': 'Drugs & dewormers', 'Other': 'Vet services' };
+    'Spraying / dipping': 'Acaricides & spraying', 'Mastitis check (CMT)': 'Drugs & dewormers', 'Debudding / dehorning': 'Vet services', 'Other': 'Vet services' };
+  // v5.12: debudding / dehorning. The method is saved in Condition; the animal's "Horns now" follows.
+  const DEBUD = 'Debudding / dehorning';
+  const DEBUD_METHODS = ['Hot iron', 'Caustic paste', 'Scur removal', 'Dehorning (vet)', 'Other'];
   const ALL = '__all__';
 
   function create(deps) {
-    const { db, SYNC_STATUS, getSession, getDeviceId, makeUUID, todayLocal, esc, toast, requestSync, saveDebounceMs, callServer, expenses, queueCorrection } = deps;
+    const { db, SYNC_STATUS, getSession, getDeviceId, makeUUID, todayLocal, esc, toast, requestSync, saveDebounceMs, callServer, expenses, queueCorrection, herd } = deps;
     const $ = (s) => document.querySelector(s);
     const $$ = (s) => [...document.querySelectorAll(s)];
     const show = (el, v) => el && el.classList.toggle('hidden', !v);
     const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
-    const fmt = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmt = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; }; // v5.12: DD-MMM-YY
     const money = (x) => 'KES ' + Number(x || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     let server = null;  // { events }
@@ -284,7 +288,7 @@
       sel.value = keep || (farmAnimals()[0] ? farmAnimals()[0].animalId : ALL);
       $('#hl-drug-list').innerHTML = m.drugs.map((d) => `<option value="${esc(d.drug)}"></option>`).join('');
       $('#hl-by-list').innerHTML = m.people.map((p) => `<option value="${esc(p)}"></option>`).join('');
-      $('#hl-condition-list').innerHTML = CONDITIONS.map((c) => `<option value="${esc(c)}"></option>`).join('');
+      $('#hl-condition-list').innerHTML = ($('#hl-type').value === DEBUD ? DEBUD_METHODS : CONDITIONS).map((c) => `<option value="${esc(c)}"></option>`).join('');
     }
 
     function openForm(type, animalId, ev) {
@@ -324,18 +328,28 @@
     function onType() {
       const t = $('#hl-type').value;
       const routine = HLTH_ROUTINE.includes(t);
-      show($('#hl-condition-wrap'), t === 'Treatment' || t === 'Vet visit' || t === 'Other');
+      show($('#hl-condition-wrap'), t === 'Treatment' || t === 'Vet visit' || t === 'Other' || t === DEBUD);
+      // v5.12: debudding — the method goes in the Problem box; the drug box is for pain relief / anaesthetic.
+      $('#hl-condition-label').textContent = t === DEBUD ? 'Method' : 'Problem / diagnosis';
+      $('#hl-condition').placeholder = t === DEBUD ? 'e.g. Hot iron' : 'e.g. Mastitis';
+      $('#hl-condition-list').innerHTML = (t === DEBUD ? DEBUD_METHODS : CONDITIONS).map((c) => `<option value="${esc(c)}"></option>`).join('');
+      if (t === DEBUD && !editing && !$('#hl-condition').value) $('#hl-condition').value = 'Hot iron';
       show($('#hl-drug-wrap'), t !== 'Mastitis check (CMT)');
       show($('#hl-withdrawal'), t !== 'Mastitis check (CMT)');
       show($('#hl-quarters-wrap'), t === 'Treatment');
       show($('#hl-cmt-wrap'), t === 'Mastitis check (CMT)');
       show($('#hl-cost-wrap'), !editing);
       show($('#hl-reason-wrap'), !!editing);
-      $('#hl-drug-label').textContent = t === 'Vaccination' ? 'Vaccine' : t === 'Spraying / dipping' ? 'Acaricide' : 'Drug';
+      $('#hl-drug-label').textContent = t === 'Vaccination' ? 'Vaccine' : t === 'Spraying / dipping' ? 'Acaricide' : t === DEBUD ? 'Pain relief / anaesthetic' : 'Drug';
       $('#hl-next-label').textContent = routine ? `Next ${t.toLowerCase()} due` : 'Follow-up date (optional)';
       if (!$('#hl-next').dataset.touched && HLTH_SUGGEST_NEXT[t]) $('#hl-next').value = hlthAdd($('#hl-date').value || todayLocal(), HLTH_SUGGEST_NEXT[t]);
       else if (!$('#hl-next').dataset.touched) $('#hl-next').value = '';
-      $('#hl-next-hint').textContent = t === 'Vaccination' ? 'Ask your vet: e.g. FMD is often every 6 months, others yearly.' : routine ? 'Suggested; change it to your routine.' : '';
+      $('#hl-next-hint').textContent = t === 'Vaccination' ? 'Ask your vet: e.g. FMD is often every 6 months, others yearly.' : routine ? 'Suggested; change it to your routine.'
+        : t === DEBUD ? 'Optional: a date to check the wound or for scurs.' : '';
+      // v5.12: a note when the animal was born polled (debudding is still allowed, e.g. scurs).
+      const polledNote = $('#hl-polled-note');
+      const an = animals.find((x) => x.animalId === $('#hl-animal').value);
+      if (polledNote) { polledNote.textContent = t === DEBUD && an && an.bornPolled === 'Yes' ? `${an.name} is recorded as born polled. That stays on her record; "Horns now" will show this debudding.` : ''; show(polledNote, !!polledNote.textContent); }
       // The "All animals" choice is only for routines.
       const allOpt = $('#hl-animal').querySelector(`option[value="${ALL}"]`);
       if (allOpt) allOpt.disabled = !routine;
@@ -382,6 +396,7 @@
       if (f.courseDays === 0) return 'The course is at least 1 day.';
       if (f.nextDue && f.nextDue < f.date) return 'The next date cannot be before this one.';
       if (f.eventType === 'Treatment' && !f.drug && !f.condition) return 'Say what was treated or which drug was used.';
+      if (f.eventType === DEBUD && !f.condition) return 'Choose the method (e.g. Hot iron).';
       return '';
     }
 
@@ -430,6 +445,14 @@
         recs.forEach((r) => { r.expenseId = exp.expenseId; });
       }
       await db[STORE].bulkAdd(recs);
+      // v5.12: debudding / dehorning updates "Horns now" on the animal (born polled stays as it is).
+      if (f.eventType === DEBUD && herd) {
+        const horns = /dehorn/i.test(f.condition) ? 'Dehorned' : 'Debudded';
+        for (const id of list) {
+          const an = animals.find((x) => x.animalId === id);
+          if (an && an.hornsNow !== horns) { try { await herd.updateAnimal(id, { hornsNow: horns }); } catch (er) { toast('Horns not updated in the herd list: ' + (er.message || er), 'error'); } }
+        }
+      }
       const until = hlthUntil(recs[0], 'milk');
       toast(`Saved: ${f.eventType}${list.length > 1 ? ` for ${list.length} animals` : ' · ' + nameOf(list[0])}${until ? ` · milk withheld until ${fmt(until)}` : ''}${cost > 0 ? ' · cost in Expenses' : ''}`);
       requestSync('new-record', saveDebounceMs);
@@ -505,7 +528,7 @@
       $('#hl-cancel-form').addEventListener('click', closeForm);
       $('#hl-form').addEventListener('submit', handleSubmit);
       $('#hl-type').addEventListener('change', onType);
-      $('#hl-animal').addEventListener('change', updateEffect);
+      $('#hl-animal').addEventListener('change', onType); // v5.12: also refreshes the "born polled" note
       $('#hl-drug').addEventListener('change', onDrug);
       $('#hl-drug').addEventListener('input', () => { $('#hl-drug-hint').textContent = ''; updateEffect(); });
       ['#hl-course', '#hl-milkdays', '#hl-date'].forEach((s) => $(s).addEventListener('input', () => { if (s === '#hl-date') onType(); else updateEffect(); }));

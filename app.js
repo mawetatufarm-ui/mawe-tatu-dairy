@@ -149,7 +149,8 @@
   // animal's name at the time (CowName / CalfName columns, for readability).
   const PAYLOAD_FIELDS = Object.freeze({
     [STORES.MILK]: ['clientId', 'deviceId', 'date', 'cowId', 'cowName', 'session', 'litres', 'recordedBy', 'createdAt'],
-    [STORES.CALF]: ['clientId', 'deviceId', 'date', 'calfId', 'calfName', 'feedType', 'quantityKg', 'recordedBy', 'createdAt'],
+    // v5.12: unit 'L' | 'kg' (milk in litres by default; pellets and hay in kg). quantityKg keeps its old name (sheet column QuantityKg).
+    [STORES.CALF]: ['clientId', 'deviceId', 'date', 'calfId', 'calfName', 'feedType', 'quantityKg', 'unit', 'recordedBy', 'createdAt'],
     // Sales stores: the field lists live in sales.js (MaweSales.PAYLOAD).
     ...((window.MaweSales && window.MaweSales.PAYLOAD) || {}),
     // Expenses and feed batches: the field lists live in expenses.js (MaweExpenses.PAYLOAD).
@@ -165,6 +166,15 @@
   // The three daily milkings at Mawe Tatu: ~5:00 am, ~1:00 pm, ~8:30 pm.
   const MILK_SESSIONS = Object.freeze(['Morning', 'Afternoon', 'Evening']);
   const FEED_TYPES = Object.freeze(['Pellets', 'Hay', 'Milk']);
+  /** v5.12: unit of a calf feeding — entries made before v5.12 have none: milk was measured in litres, pellets and hay in kg. */
+  const unitOf = (r) => r.unit || (r.feedType === 'Milk' ? 'L' : 'kg');
+  /** v5.12: every date shown as DD-MMM-YY (e.g. 02-Dec-26). */
+  const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fmtDay(k) {
+    if (!k) return '';
+    const [y, m, d] = String(k).slice(0, 10).split('-');
+    return m ? `${d}-${MONTHS_SHORT[Number(m) - 1]}-${y.slice(2)}` : String(k);
+  }
 
   const RECENT_LIMIT = 5;                   // rows shown under each form
   const TAB_KEY = 'mt_active_tab';          // localStorage: last-opened tab
@@ -289,6 +299,7 @@
   let milkUse = null;
   /** The growth module (growth.js). Created in init(). */
   let growth = null;
+  let weaning = null;  // v5.12: weaning plan and calf alerts (weaning.js)
 
   /* ------------------------------------------------------------------
    * 4. UTILITY HELPERS
@@ -349,7 +360,8 @@
     if (Number.isNaN(d.getTime())) return '';
     const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const sameDay = d.toDateString() === new Date().toDateString();
-    return sameDay ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
+    const p = (n) => String(n).padStart(2, '0');
+    return sameDay ? time : `${fmtDay(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`)} ${time}`;
   }
 
   /** Small toast message at the bottom of the screen. */
@@ -400,8 +412,8 @@
     return record;
   }
 
-  async function addCalfLog({ calfId, calfName = '', feedType, quantityKg, date }) {
-    const record = { ...baseMeta(), calfId, calfName, feedType, quantityKg, date };
+  async function addCalfLog({ calfId, calfName = '', feedType, quantityKg, unit = '', date }) {
+    const record = { ...baseMeta(), calfId, calfName, feedType, quantityKg, unit, date };
     record.id = await db[STORES.CALF].add(record);
     return record;
   }
@@ -509,16 +521,18 @@
     const feedType = form.feedType.value;
     const quantityKg = parseFloat(form.quantityKg.value);
     const date = form.date.value;
+    // v5.12: milk is measured in litres unless kg is chosen; pellets and hay are always kg.
+    const unit = feedType === 'Milk' ? (form.unit && form.unit.value === 'kg' ? 'kg' : 'L') : 'kg';
 
     if (!calfId) return { ok: false, error: 'Choose a calf.' };
     if (!ID_PATTERN.test(calfId)) return { ok: false, error: 'That calf ID is not valid.' };
     if (!FEED_TYPES.includes(feedType)) return { ok: false, error: 'Choose a feed type.' };
     if (!Number.isFinite(quantityKg) || quantityKg <= 0) return { ok: false, error: 'Enter a quantity greater than 0.' };
-    if (quantityKg > 50) return { ok: false, error: 'Quantity looks too high (max 50 kg).' };
+    if (quantityKg > 50) return { ok: false, error: `Quantity looks too high (max 50 ${unit}).` };
     const dateErr = validateDate(date);
     if (dateErr) return { ok: false, error: dateErr };
 
-    return { ok: true, data: { calfId, feedType, quantityKg: round1(quantityKg), date } };
+    return { ok: true, data: { calfId, feedType, quantityKg: round1(quantityKg), unit, date } };
   }
 
   /* ------------------------------------------------------------------
@@ -553,7 +567,7 @@
     btn.disabled = true;
     try {
       const dup = await findMilkDuplicate(cowId, milkSession, date);
-      if (dup && !confirm(`${who} already has ${dup.litres} L for ${milkSession} on ${date}.\nSave another entry anyway?`)) {
+      if (dup && !confirm(`${who} already has ${dup.litres} L for ${milkSession} on ${fmtDay(date)}.\nSave another entry anyway?`)) {
         return;
       }
 
@@ -584,19 +598,26 @@
 
     const result = validateCalf(form);
     if (!result.ok) { showFormError('calf', result.error); return; }
-    const { calfId, feedType, date } = result.data;
+    const { calfId, feedType, date, unit } = result.data;
     const calfAnimal = herd ? herd.getAnimal(calfId) : null;
     const who = calfAnimal ? calfAnimal.name : calfId;
+
+    // v5.12: more milk than the weaning plan for that day → ask first (weaning.js).
+    if (feedType === 'Milk' && weaning) {
+      const warn = await weaning.checkFeed(calfId, date, unit === 'kg' ? result.data.quantityKg / 1.03 : result.data.quantityKg);
+      if (warn && !confirm(`${warn}\n\nSave anyway?`)) return;
+    }
 
     btn.disabled = true;
     try {
       const dup = await findCalfDuplicate(calfId, feedType, date);
-      if (dup && !confirm(`${who} already has ${dup.quantityKg} kg of ${feedType} on ${date}.\nSave another feeding anyway?`)) {
+      // A second milk feeding the same day is normal (morning and evening): only pellets / hay are checked.
+      if (dup && feedType !== 'Milk' && !confirm(`${who} already has ${dup.quantityKg} ${unitOf(dup)} of ${feedType} on ${fmtDay(date)}.\nSave another feeding anyway?`)) {
         return;
       }
 
       await addCalfLog({ ...result.data, calfName: calfAnimal ? calfAnimal.name : '' });
-      toast(`Saved: ${who} · ${result.data.quantityKg} kg ${feedType}`);
+      toast(`Saved: ${who} · ${result.data.quantityKg} ${unit} ${feedType}`);
 
       form.calfId.value = '';
       form.quantityKg.value = '';
@@ -730,7 +751,7 @@
         <li class="flex items-center justify-between gap-3 bg-white/60 rounded-xl px-4 py-3 shadow-sm">
           <div class="min-w-0 line-through text-slate-400">
             <p class="font-semibold text-sm truncate">${describe(r)}</p>
-            <p class="text-xs">${esc(r.date)}</p>
+            <p class="text-xs">${esc(fmtDay(r.date))}</p>
           </div>
           <span class="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Cancelled</span>
         </li>`;
@@ -743,7 +764,7 @@
         <li class="flex items-center justify-between gap-3 bg-white rounded-xl px-4 py-3 shadow-sm">
           <div class="min-w-0">
             <p class="font-semibold text-sm truncate">${describe(r)}</p>
-            <p class="text-xs text-slate-500">${esc(r.date)}</p>
+            <p class="text-xs text-slate-500">${esc(fmtDay(r.date))}</p>
             ${errorLine}
           </div>
           <div class="flex items-center gap-2 shrink-0">
@@ -791,7 +812,7 @@
     liveQuery(() => db[STORES.CALF].orderBy('createdAt').reverse().limit(RECENT_LIMIT).toArray())
       .subscribe({
         next: (rows) => renderRecent($('#calf-recent'), rows,
-          (r) => `${esc(r.calfName || r.calfId)} · ${r.quantityKg} kg <span class="font-normal text-slate-500">${esc(r.feedType)}</span>`,
+          (r) => `${esc(r.calfName || r.calfId)} · ${r.quantityKg} ${unitOf(r)} <span class="font-normal text-slate-500">${esc(r.feedType)}</span>`,
           STORES.CALF),
         error: (e) => console.error('Calf list query failed:', e),
       });
@@ -1399,6 +1420,7 @@
             if (health) await health.refresh(false);
             if (milkUse) await milkUse.refresh(false);
             if (growth) await growth.refresh(false);
+            if (weaning) await weaning.refresh(false); // v5.12: calf milk from every phone, for the weaning plan
           }
           return totals;
         });
@@ -2066,7 +2088,7 @@
     if (window.MaweHealth) {
       health = window.MaweHealth.create({
         db, SYNC_STATUS, getSession: () => session, getDeviceId, makeUUID, todayLocal, esc, toast, requestSync,
-        saveDebounceMs: SYNC_CONFIG.SAVE_DEBOUNCE_MS, callServer, expenses, queueCorrection,
+        saveDebounceMs: SYNC_CONFIG.SAVE_DEBOUNCE_MS, callServer, expenses, queueCorrection, herd, // v5.12: herd for "Horns now"
       });
       health.init();
     } else {
@@ -2095,6 +2117,14 @@
       growth.init();
     } else {
       console.warn('growth.js did not load: calf weights are unavailable.');
+    }
+
+    // Calves tab → weaning plan and debudding reminders (weaning.js, v5.12).
+    if (window.MaweWeaning) {
+      weaning = window.MaweWeaning.create({ db, SYNC_STATUS, getSession: () => session, todayLocal, esc, toast, callServer, herd });
+      weaning.init();
+    } else {
+      console.warn('weaning.js did not load: weaning alerts are unavailable.');
     }
 
     // Reports tab → Payments (payreport.js, v5.10): payments received between chosen dates.
@@ -2130,6 +2160,15 @@
 
     $('#milk-form').addEventListener('submit', handleMilkSubmit);
     $('#calf-form').addEventListener('submit', handleCalfSubmit);
+    // v5.12: milk can be litres (default) or kg; pellets and hay are kg only.
+    const syncCalfUnit = () => {
+      const milkFeed = $('#calf-feedType').value === 'Milk';
+      const u = $('#calf-unit');
+      if (!milkFeed) u.value = 'kg'; else if (u.disabled) u.value = 'L';
+      u.disabled = !milkFeed;
+    };
+    $('#calf-feedType').addEventListener('change', syncCalfUnit);
+    syncCalfUnit();
     document.querySelectorAll('.tab-btn').forEach((btn) =>
       btn.addEventListener('click', () => activateTab(btn.dataset.tab)));
     $('#milk-recent').addEventListener('click', handleListClick);

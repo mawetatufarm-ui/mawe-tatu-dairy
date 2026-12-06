@@ -51,7 +51,7 @@
 
     const money = (x) => Number(x || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const fmtDate = (k) => (k ? `${Number(k.slice(8, 10))} ${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}` : '');
+    const fmtDate = (k) => (k ? `${k.slice(8, 10)}-${MONTHS[Number(k.slice(5, 7)) - 1]}-${k.slice(2, 4)}` : ''); // v5.12: DD-MMM-YY
     const toDate = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
     const safeName = (s) => String(s).replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'report';
     /** Plain-ASCII text for the PDF's built-in font. */
@@ -231,7 +231,7 @@
       const [y, m, dd] = k.split('-').map(Number);
       if (by === 'year') return String(y);
       if (by === 'month') return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
-      return new Date(y, m - 1, dd).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: by === 'week' ? '2-digit' : undefined });
+      return fmtDate(k); // v5.12: DD-MMM-YY
     }
 
     function renderExpenses(d) {
@@ -283,7 +283,7 @@
           Object.keys(formats).forEach((C) => {
             const cell = ws[XLSX.utils.encode_cell({ r: R, c: Number(C) })];
             if (cell && cell.t === 'n') cell.z = formats[C];
-            if (cell && cell.t === 'd') cell.z = 'dd-mmm-yyyy';
+            if (cell && cell.t === 'd') cell.z = 'dd-mmm-yy'; // v5.12
           });
         }
       }

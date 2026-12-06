@@ -109,11 +109,8 @@
     const r1 = (x) => Math.round(x * 10) / 10;
     const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
     const money = (x) => 'KES ' + Number(x || 0).toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const fmtDate = (k) => {
-      if (!k) return '';
-      const [y, m, d] = k.split('-').map(Number);
-      return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short' });
-    };
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmtDate = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; }; // v5.12: DD-MMM-YY
     const custName = (id) => (byId.get(id) ? byId.get(id).name : id);
     const isSynced = (r) => r.syncStatus === SYNC_STATUS.SYNCED;
     const activeCustomers = () => customers.filter((c) => c.status !== 'Inactive')
@@ -472,7 +469,7 @@
       if (!listEl) return;
       const today = todayLocal();
       const dp = defaultPriceInfo(today);
-      $('#price-default-text').textContent = dp ? `${money(dp.price)} per litre (since ${fmtDate(dp.since)} ${dp.since.slice(0, 4)})` : 'Not set yet: sync, or set it here';
+      $('#price-default-text').textContent = dp ? `${money(dp.price)} per litre (since ${fmtDate(dp.since)})` : 'Not set yet: sync, or set it here';
 
       document.querySelectorAll('.cust-filter').forEach((b) => {
         const on = b.dataset.filter === customerFilter;

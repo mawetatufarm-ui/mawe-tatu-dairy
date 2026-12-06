@@ -213,7 +213,8 @@
     const $$ = (s) => [...document.querySelectorAll(s)];
     const show = (el, v) => el && el.classList.toggle('hidden', !v);
     const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
-    const fmt = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }); };
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fmt = (k) => { if (!k) return ''; const [y, m, d] = String(k).slice(0, 10).split('-'); return `${d}-${MON[Number(m) - 1]}-${y.slice(2)}`; }; // v5.12: DD-MMM-YY
     const kgs = (x) => `${grwRound(x, 1)} kg`;
     const adgTxt = (x) => (x === null || x === undefined ? '—' : `${grwRound(x, 2).toFixed(2)}`);
     const ageTxt = (days) => (days === null ? 'age unknown' : days < 60 ? `${days} days` : days < 730 ? `${grwRound(days / 30.44, 1)} months` : `${grwRound(days / 365.25, 1)} years`);
@@ -222,6 +223,7 @@
     let local = [];
     let server = null;     // { weights, births, rules, serverTime }
     let showAll = false;   // include cows and bulls in the weigh list
+    let showSold = false;  // v5.12: include sold / dead animals (for past weights, e.g. birth weights of bull calves sold)
     let open = null;       // animalId of the expanded card
     let editing = null;    // the weight being edited (merged row)
 
@@ -248,7 +250,7 @@
     const byId = (id) => animals.find((a) => a.animalId === id);
     const isYoung = (a) => grwSummary(a, [], todayLocal()).young;
     function weighList() {
-      return farm().filter((a) => a.status === 'Active' && (showAll || isYoung(a)))
+      return farm().filter((a) => (a.status === 'Active' && (showAll || isYoung(a))) || (showSold && a.status && a.status !== 'Active' && a.status !== 'Reference'))
         .sort((x, y) => String(y.dateOfBirth || '0').localeCompare(String(x.dateOfBirth || '0')) || x.animalId.localeCompare(y.animalId));
     }
 
@@ -278,14 +280,18 @@
         const s = grwSeries(pointsFor(a.animalId, all)).filter((p) => p.date < date);
         const prev = s.length ? s[s.length - 1] : null;
         const age = a.dateOfBirth ? grwDays(a.dateOfBirth, date) : null;
+        // v5.12: a sold / dead animal can be weighed only for dates up to the day it left (when that is recorded).
+        const gone = a.status !== 'Active';
+        const left = gone && a.statusDate && date > a.statusDate;
+        const off = (age !== null && age < 0) || left;
         return `<li class="flex items-center gap-3 py-2 border-t border-slate-100 first:border-0">
           <div class="flex-1 min-w-0">
-            <p class="text-sm font-semibold truncate">${esc(a.name || a.animalId)} <span class="font-normal text-slate-400">${esc(a.animalId)}</span></p>
-            <p class="text-xs text-slate-500">${age !== null && age < 0 ? '<span class="text-red-600">not born yet on this date</span>' : esc(ageTxt(age))}${prev ? ` · last ${kgs(prev.kg)} on ${esc(fmt(prev.date))}` : ' · no earlier weight'}</p>
+            <p class="text-sm font-semibold truncate">${esc(a.name || a.animalId)} <span class="font-normal text-slate-400">${esc(a.animalId)}</span>${gone ? ` <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700">${esc(a.status)}${a.statusDate ? ' ' + esc(fmt(a.statusDate)) : ''}</span>` : ''}</p>
+            <p class="text-xs text-slate-500">${age !== null && age < 0 ? '<span class="text-red-600">not born yet on this date</span>' : left ? `<span class="text-red-600">left the farm on ${esc(fmt(a.statusDate))}: pick an earlier date</span>` : esc(ageTxt(age))}${prev ? ` · last ${kgs(prev.kg)} on ${esc(fmt(prev.date))}` : ' · no earlier weight'}</p>
             <p class="gw-hint text-xs" data-for="${esc(a.animalId)}"></p>
           </div>
           <input type="number" min="${GRW_RULES.minKg}" max="${GRW_RULES.maxKg}" step="0.1" inputmode="decimal" placeholder="kg" data-id="${esc(a.animalId)}"
-            class="w-24 shrink-0 rounded-xl border border-slate-300 px-3 py-2.5 text-base text-right focus:outline-none focus:ring-2 focus:ring-calf-500" aria-label="Weight of ${esc(a.name || a.animalId)} in kg" ${age !== null && age < 0 ? 'disabled' : ''} />
+            class="w-24 shrink-0 rounded-xl border border-slate-300 px-3 py-2.5 text-base text-right focus:outline-none focus:ring-2 focus:ring-calf-500" aria-label="Weight of ${esc(a.name || a.animalId)} in kg" ${off ? 'disabled' : ''} />
         </li>`;
       }).join('') : `<li class="text-sm text-slate-400 py-2">${showAll ? 'No active animals in the herd register.' : 'No calves or heifers in the herd register. Tick "Include cows and bulls" to weigh others.'}</li>`;
       $$('#gw-rows input[data-id]').forEach((i) => { if (keep[i.dataset.id] !== undefined) i.value = keep[i.dataset.id]; });
@@ -329,6 +335,10 @@
         const kg = num(i.value);
         if (kg === null || kg < GRW_RULES.minKg || kg > GRW_RULES.maxKg) { setError('#gw-error', `${a.name}: weight must be ${GRW_RULES.minKg}–${GRW_RULES.maxKg} kg.`); i.focus(); return; }
         if (a.dateOfBirth && date < a.dateOfBirth) { setError('#gw-error', `${a.name} was born on ${fmt(a.dateOfBirth)}: pick a later date.`); return; }
+        if (a.status && a.status !== 'Active') {
+          if (a.statusDate && date > a.statusDate) { setError('#gw-error', `${a.name} left the farm on ${fmt(a.statusDate)}: pick an earlier date.`); return; }
+          if (!a.statusDate) warns.push(`${a.name} is ${a.status.toLowerCase()} and the date it left is not recorded: is ${fmt(date)} before that?`);
+        }
         const w = grwCheckNew(pointsFor(a.animalId, all), date, kg);
         if (w) warns.push(`${a.name}: ${w}`);
         if (all.some((x) => x.animalId === a.animalId && x.date === date)) warns.push(`${a.name} already has a weight on ${fmt(date)}: the new one will be used.`);
@@ -547,6 +557,7 @@
       $('#gw-form').addEventListener('submit', saveWeighDay);
       $('#gw-date').addEventListener('change', renderWeighRows);
       $('#gw-all').addEventListener('change', (e) => { showAll = e.target.checked; renderWeighRows(); });
+      $('#gw-sold').addEventListener('change', (e) => { showSold = e.target.checked; renderWeighRows(); });
       $('#gw-rows').addEventListener('input', (e) => { if (e.target.matches('input[data-id]')) hint(e.target); });
       $('#gw-refresh').addEventListener('click', () => refresh(true));
       $('#gw-animals').addEventListener('click', (e) => {
