@@ -222,6 +222,18 @@
               (l.ongoing ? 'Ongoing' : 'Ended') + (l.startedBeforeRecords ? '*' : '')]), 3) +
           '<p class="text-[11px] text-slate-500 mt-1 px-1">Estimated from milk records until calving dates are recorded (45+ days without milk = dry). * Began before records started.</p>';
       }
+      // v5.12.1: each day, every cow by milking, then the day's total.
+      if (d.daily && d.daily.length) {
+        const v = (x) => (x === '' || x === undefined ? '–' : x);
+        const rows = [];
+        d.daily.slice().reverse().forEach((day) => {
+          day.cows.forEach((c, i) => rows.push([i === 0 ? `<b>${esc(fmtDate(day.date))}</b>` : '', esc(c.cowName), v(c.morning), v(c.afternoon), v(c.evening), `<b>${c.total}</b>`]));
+          if (day.cows.length > 1) { const r = ['', '<i>Day total</i>', `<i>${day.morning}</i>`, `<i>${day.afternoon}</i>`, `<i>${day.evening}</i>`, `<b>${day.total}</b>`]; r._cls = 'bg-teal-50'; rows.push(r); }
+        });
+        html += '<h4 class="text-sm font-semibold text-slate-600 px-1 mt-4 mb-1">Each day: every cow by milking (newest first)</h4>' +
+          table(['Date', 'Cow', 'Morning', 'Afternoon', 'Evening', 'Total L'], rows, 2) +
+          '<p class="text-[11px] text-slate-500 mt-1 px-1">– = no milking recorded for that cow at that time.</p>';
+      }
       return html;
     }
 
@@ -342,6 +354,14 @@
         .concat(d.lactations.map((l) => [l.cowName, l.cowId, l.number, toDate(l.firstRecord), toDate(l.lastRecord), l.daysInMilk, l.total, l.avgPerDay, l.peak, toDate(l.peakDate),
           l.persistency, l.y305, l.inPeriodTotal, (l.ongoing ? 'Ongoing' : 'Ended') + (l.startedBeforeRecords ? '; began before records' : '')])),
       [14, 8, 10, 13, 13, 12, 10, 16, 12, 13, 11, 15, 16, 26], { 6: '0.0', 7: '0.0', 8: '0.0', 10: '0%', 11: '0.0', 12: '0.0' }), 'Lactations');
+      // v5.12.1: each day, every cow by milking.
+      const daily = [];
+      (d.daily || []).forEach((day) => {
+        day.cows.forEach((c) => daily.push([toDate(day.date), c.cowName, c.cowId, c.morning, c.afternoon, c.evening, c.total]));
+        if (day.cows.length > 1) daily.push([toDate(day.date), 'Day total', '', day.morning, day.afternoon, day.evening, day.total]);
+      });
+      XLSX.utils.book_append_sheet(wb, sheetFrom(head('Each day: every cow by milking (blank = not recorded)').concat([['Date', 'Cow', 'ID', 'Morning (L)', 'Afternoon (L)', 'Evening (L)', 'Total (L)']]).concat(daily),
+        [13, 14, 8, 12, 12, 12, 10], { 0: 'dd-mmm-yy', 3: '0.0', 4: '0.0', 5: '0.0', 6: '0.0' }), 'Daily by cow');
       return wb;
     }
 
@@ -479,6 +499,21 @@
           columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right', fontStyle: 'bold' }, 5: { halign: 'right', fontStyle: 'bold' }, 6: { halign: 'right' }, 7: { halign: 'right' } } });
         doc.setFontSize(7.5); doc.setTextColor(90);
         doc.text('Estimated from milk records until calving dates are recorded (45+ days without milk = dry). * Began before records started.', 14, doc.lastAutoTable.finalY + 5);
+      }
+      // v5.12.1: each day, every cow by milking, then the day's total.
+      if (d.daily && d.daily.length) {
+        const body = [];
+        const totalRows = [];
+        d.daily.forEach((day) => {
+          day.cows.forEach((c, i) => body.push([i === 0 ? ascii(fmtDate(day.date)) : '', ascii(c.cowName), c.morning === '' ? '-' : c.morning, c.afternoon === '' ? '-' : c.afternoon, c.evening === '' ? '-' : c.evening, c.total]));
+          if (day.cows.length > 1) { totalRows.push(body.length); body.push(['', 'Day total', day.morning, day.afternoon, day.evening, day.total]); }
+        });
+        doc.setFontSize(10); doc.setTextColor(40);
+        const y0 = doc.lastAutoTable.finalY + 10;
+        doc.text('Each day: every cow by milking (- = not recorded)', 14, y0);
+        doc.autoTable({ ...tableStyle, startY: y0 + 2, head: [['Date', 'Cow', 'Morning (L)', 'Afternoon (L)', 'Evening (L)', 'Total (L)']], body,
+          columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } },
+          didParseCell: (h) => { if (h.section === 'body' && totalRows.includes(h.row.index)) { h.cell.styles.fontStyle = 'bold'; h.cell.styles.fillColor = [236, 253, 245]; } } });
       }
       pdfFooter(doc);
       return doc;

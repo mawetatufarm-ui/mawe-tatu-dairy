@@ -2134,6 +2134,13 @@
       console.warn('payreport.js did not load: the payments report is unavailable.');
     }
 
+    // Reports tab → Milk balance (balreport.js, v5.12.1): daily balance for chosen dates, PDF / Excel.
+    if (window.MaweBalReport) {
+      window.MaweBalReport.create({ callServer, esc, toast, todayLocal, getSession: () => session }).init();
+    } else {
+      console.warn('balreport.js did not load: the milk balance report is unavailable.');
+    }
+
     // Reports tab (reports.js): customer sales, milk output and expenses for chosen dates.
     if (window.MaweReports) {
       reports = window.MaweReports.create({
