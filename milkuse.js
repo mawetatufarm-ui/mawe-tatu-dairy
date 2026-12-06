@@ -43,7 +43,7 @@
   const USE = 'milk_use';
   const QUALITY = 'milk_quality';
   const PAYLOAD = Object.freeze({
-    [USE]: ['clientId', 'deviceId', 'useId', 'date', 'homeL', 'spoiltL', 'rejectedL', 'otherL', 'buyer', 'reason', 'notes', 'recordedBy', 'createdAt'],
+    [USE]: ['clientId', 'deviceId', 'useId', 'date', 'homeL', 'spoiltL', 'rejectedL', 'otherL', 'buyer', 'reason', 'notes', 'recordedBy', 'createdAt', 'stockL'], // v5.12.2: stockL
     [QUALITY]: ['clientId', 'deviceId', 'checkId', 'date', 'session', 'sample', 'test', 'reading', 'result', 'notes', 'recordedBy', 'createdAt'],
   });
   const SESSIONS = ['Morning', 'Afternoon', 'Evening'];
@@ -118,6 +118,8 @@
         <div class="grid grid-cols-3 gap-2 mt-2 text-center text-xs">${bySess.map(([s, v]) => `<div class="rounded-lg ${v ? 'bg-farm-50 text-farm-900' : 'bg-slate-50 text-slate-400'} py-1">${s}<br><b>${v ? L(v) : '—'}</b></div>`).join('')}</div>
         ${Object.keys(byCow).length ? `<p class="text-xs text-slate-600 mt-2">${Object.keys(byCow).sort((a, b) => byCow[b] - byCow[a]).map((id) => `${esc(nameOf(id))} ${L(byCow[id])}`).join(' · ')}</p>` : ''}
         ${withheldL > 0 ? `<p class="text-xs font-semibold text-red-700 mt-1">${L(withheldL)} from ${withheld.map((x) => esc(nameOf(x[0]))).join(', ')} is withheld (treatment): ${L(total - withheldL)} can be sold.</p>` : ''}
+        ${(() => { const last = storeOn(yest), tonight = storeOn(today); // v5.12.2
+          return `<p class="text-xs text-slate-600 mt-1">🥛 In store last night: <b>${last === null ? 'not counted' : L(last)}</b>${tonight !== null ? ` · tonight: <b>${L(tonight)}</b>` : new Date().getHours() >= 19 ? ' · <span class="text-amber-800">tonight not counted yet (Use &amp; quality)</span>' : ''}</p>`; })()}
         <div class="flex items-end gap-1 h-16 mt-3" aria-label="Last 7 days">${days.map((d) => {
           const v = totals[d] || 0;
           return `<div class="flex-1 flex flex-col items-center gap-0.5"><span class="text-[9px] text-slate-500">${v ? Math.round(v) : ''}</span>
@@ -144,6 +146,37 @@
 
     /* ================= use & quality ================= */
 
+    /* ---------- milk in store at night (v5.12.2) ---------- */
+    const hasStock = (u) => u.stockL !== '' && u.stockL !== null && u.stockL !== undefined && Number.isFinite(Number(u.stockL));
+    /** Litres in store on the night of `date` (the latest count that day, any phone), or null. */
+    function storeOn(date) {
+      const c = useList().filter((u) => u.date === date && hasStock(u)).sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))[0];
+      return c ? Number(c.stockL) : null;
+    }
+    function renderStoreInfo() {
+      const el = $('#ms-info');
+      if (!el) return;
+      const d = $('#ms-date').value || todayLocal();
+      const already = storeOn(d), before = storeOn(addDays(d, -1));
+      el.innerHTML = [already !== null ? `Already counted for ${esc(fmt(d))}: <b>${L(already)}</b> (saving again replaces it).` : '',
+        before !== null ? `The night before (${esc(fmt(addDays(d, -1)))}): ${L(before)}.` : `No count for the night before: the balance for ${esc(fmt(d))} can use the store from the next day on.`].filter(Boolean).join(' ');
+    }
+    async function saveStore(e) {
+      e.preventDefault();
+      setError('#ms-error', '');
+      if (!getSession()) { toast('Sign in first', 'error'); return; }
+      const date = $('#ms-date').value;
+      const raw = $('#ms-litres').value.trim();
+      const v = raw === '' ? null : num(raw);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > todayLocal()) { setError('#ms-error', 'Pick the date (not in the future).'); return; }
+      if (v === null || v < 0 || v > 500) { setError('#ms-error', 'Type the litres in store (0 if empty, up to 500).'); return; }
+      const rec = { ...baseRecord(), useId: nextId('MU', date, uses.concat((server && server.uses) || []), 'useId'), date, homeL: '', spoiltL: '', rejectedL: '', otherL: '', buyer: '', reason: '', notes: 'Milk in store at night', stockL: Math.round(v * 10) / 10 };
+      await db[USE].add(rec);
+      $('#ms-litres').value = '';
+      toast(`Milk in store on ${fmt(date)}: ${L(rec.stockL)}`);
+      requestSync('new-record', saveDebounceMs);
+    }
+
     /** The phone's view of one day: produced, sold, calves, withheld (today only), uses entered. */
     function dayFromPhone(date) {
       const produced = milk.filter((m) => m.date === date).reduce((t, m) => t + (m.litres || 0), 0);
@@ -155,7 +188,9 @@
       const u = uses.filter((x) => x.date === date && !x.voided);
       const sum = (f) => u.reduce((t, x) => t + (Number(x[f]) || 0), 0);
       const used = { home: sum('homeL'), spoilt: sum('spoiltL'), rejected: sum('rejectedL'), other: sum('otherL') };
-      return { produced, sold, calf, withheld, ...used, unaccounted: produced - sold - calf - withheld - used.home - used.spoilt - used.rejected - used.other };
+      const opening = storeOn(addDays(date, -1)), closing = storeOn(date);
+      const stock = opening !== null && closing !== null ? opening - closing : 0;
+      return { produced, sold, calf, withheld, ...used, opening, closing, unaccounted: produced + stock - sold - calf - withheld - used.home - used.spoilt - used.rejected - used.other };
     }
 
     function renderGuide() {
@@ -163,7 +198,7 @@
       const d = dayFromPhone(date);
       const typed = ['#mu-home', '#mu-spoilt', '#mu-rejected', '#mu-other'].reduce((t, s) => t + (num($(s).value) || 0), 0);
       const left = d.unaccounted - typed;
-      $('#mu-guide').innerHTML = d.produced > 0 ? `On ${esc(fmt(date))} (this phone): produced <b>${L(d.produced)}</b> · sold ${L(d.sold)} · calves ${L(d.calf)}${d.withheld ? ` · withheld ${L(d.withheld)}` : ''}` +
+      $('#mu-guide').innerHTML = d.produced > 0 ? `On ${esc(fmt(date))} (this phone): ${d.opening !== null && d.closing !== null ? `in store the night before ${L(d.opening)} · ` : ''}produced <b>${L(d.produced)}</b> · sold ${L(d.sold)} · calves ${L(d.calf)}${d.withheld ? ` · withheld ${L(d.withheld)}` : ''}${d.opening !== null && d.closing !== null ? ` · in store that night ${L(d.closing)}` : ''}` +
         `${d.home + d.spoilt + d.rejected + d.other ? ` · already entered ${L(d.home + d.spoilt + d.rejected + d.other)}` : ''}. ` +
         `<span class="${Math.abs(left) > Math.max(1, d.produced * 0.05) ? 'text-amber-800 font-semibold' : 'text-farm-800'}">Still unaccounted: ${L(left)}</span>`
         : 'No milkings recorded on this phone for that day.';
@@ -172,6 +207,7 @@
     function renderUse() {
       if (!$('#mk-view-use')) return;
       renderGuide();
+      renderStoreInfo();
       const sel = $('#mq-sample');
       const keep = sel.value;
       sel.innerHTML = '<option value="Bulk">Bulk (all the milk)</option>' + animals.filter((a) => a.herd === 'farm' && a.status === 'Active' && a.sex === 'Female' && a.category === 'Cow')
@@ -186,10 +222,11 @@
       const shown = days.slice(0, 7);
       const done = shown.filter((d) => d.date !== today);
       const tot = done.reduce((t, d) => ({ p: t.p + d.produced, u: t.u + d.unaccounted }), { p: 0, u: 0 });
-      $('#mu-days').innerHTML = days.length ? `<table class="w-full text-[11px] whitespace-nowrap"><thead><tr class="text-slate-500 text-right"><th class="text-left font-semibold">Day</th><th>Made</th><th>Sold</th><th>Calf</th><th>Home</th><th>Held</th><th>Lost</th><th>Left</th></tr></thead>
+      $('#mu-days').innerHTML = days.length ? `<table class="w-full text-[11px] whitespace-nowrap"><thead><tr class="text-slate-500 text-right"><th class="text-left font-semibold">Day</th><th>Made</th><th>Sold</th><th>Calf</th><th>Home</th><th>Held</th><th>Lost</th><th>Store</th><th>Left</th></tr></thead>
         <tbody>${shown.map((d) => { const so = d.date === today; return `<tr class="text-right border-t border-slate-100 ${so ? 'text-slate-400' : d.note ? 'bg-amber-50' : ''}"><td class="text-left py-1">${esc(short(d.date))}${so ? ' <span class="italic">so far</span>' : ''}</td><td>${r1(d.produced)}</td><td>${r1(d.sold)}</td><td>${r1(d.calves)}</td>
-          <td>${r1(d.home)}</td><td>${d.withheld ? r1(d.withheld) : ''}</td><td>${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td class="${d.note && !so ? 'text-amber-800 font-semibold' : ''}">${r1(d.unaccounted)}</td></tr>`; }).join('')}</tbody></table>
-        <p class="text-[10px] text-slate-400 mt-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Left = unaccounted. Today is not complete until the evening milking and the day's sales are in.</p>
+          <td>${r1(d.home)}</td><td>${d.withheld ? r1(d.withheld) : ''}</td><td>${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td title="${esc(d.stockNote || '')}">${d.closing === '' || d.closing === undefined ? '' : r1(d.closing)}${d.stockUsed ? '' : d.closing !== '' && d.closing !== undefined ? '*' : ''}</td><td class="${d.note && !so ? 'text-amber-800 font-semibold' : ''}">${r1(d.unaccounted)}</td></tr>`; }).join('')}</tbody></table>
+        <p class="text-[10px] text-slate-400 mt-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Store = milk in store that night · Left = unaccounted. A day uses the store only when that night and the night before were counted (* = the night before was not). Today is not complete until the evening milking and the day's sales are in.</p>
+        ${shown.some((d) => d.oldMilk) ? `<p class="text-xs text-amber-800 mt-1">Some milk has been kept more than one night (${shown.filter((d) => d.oldMilk).map((d) => esc(fmt(d.date))).join(', ')}): sell or use the oldest milk first.</p>` : ''}
         ${done.length > 1 ? `<p class="text-xs mt-1 ${tot.p > 0 && Math.abs(tot.u) > tot.p * 0.05 ? 'text-amber-800 font-semibold' : 'text-farm-800'}">Over these ${done.length} days: ${r1(tot.u)} L unaccounted${tot.p > 0 ? ` (${Math.round(tot.u / tot.p * 100)}% of ${r1(tot.p)} L)` : ''}. Milk kept overnight and sold the next day shows as + one day and − the next; over several days they cancel out, so judge losses on this total.</p>` : ''}
         ${done.some((d) => d.note) ? `<p class="text-xs text-amber-800 mt-1">${esc(done.find((d) => d.note).note)}</p>` : ''}`
         : '<p class="text-xs text-slate-400">The balance from the sheet appears here when online.</p>';
@@ -197,7 +234,7 @@
       const recent = useList().map((u) => ({ ...u, kind: 'use' })).concat(checks.filter((c) => !c.voided).map((c) => ({ ...c, kind: 'check' })))
         .sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12);
       $('#mu-recent').innerHTML = recent.length ? recent.map((x) => {
-        const what = x.kind === 'use' ? [['home', x.homeL], ['spoilt', x.spoiltL], ['rejected', x.rejectedL], ['other', x.otherL]].filter((p) => Number(p[1]) > 0).map((p) => `${p[0]} ${L(p[1])}`).join(' · ') +
+        const what = x.kind === 'use' ? [['home', x.homeL], ['spoilt', x.spoiltL], ['rejected', x.rejectedL], ['other', x.otherL]].filter((p) => Number(p[1]) > 0).map((p) => `${p[0]} ${L(p[1])}`).concat(hasStock(x) ? [`in store at night ${L(x.stockL)}`] : []).join(' · ') +
           (x.buyer ? ` (${esc(x.buyer)})` : '') : `${esc(x.test)}${x.reading !== '' && x.reading !== undefined ? ' ' + esc(x.reading) : ''}${x.result ? ' · ' + esc(x.result) : ''} · ${esc(x.sample === 'Bulk' ? 'bulk' : nameOf(x.sample))}`;
         const pending = x.syncStatus !== SYNC_STATUS.SYNCED;
         return `<li class="flex items-center justify-between gap-3 bg-white rounded-xl px-4 py-2 shadow-sm text-xs">
@@ -237,6 +274,7 @@
       $('#mue-date').value = x.date; $('#mue-date').max = todayLocal();
       [['#mue-home', 'homeL'], ['#mue-spoilt', 'spoiltL'], ['#mue-rejected', 'rejectedL'], ['#mue-other', 'otherL']].forEach(([s, k]) => { $(s).value = x[k] === '' || x[k] === undefined || x[k] === null || Number(x[k]) === 0 ? '' : x[k]; });
       $('#mue-buyer').value = x.buyer || ''; $('#mue-why').value = x.reason || ''; $('#mue-notes').value = x.notes || ''; $('#mue-reason').value = '';
+      $('#mue-stock').value = hasStock(x) ? x.stockL : ''; // v5.12.2
       show($('#mue-reason-wrap'), !pending);
       setError('#mue-error', '');
       show($('#mu-edit'), true);
@@ -253,14 +291,18 @@
         next[k] = raw === '' ? '' : num(raw);
         if (raw !== '' && (next[k] === null || next[k] < 0 || next[k] > 500)) { setError('#mue-error', 'Litres must be between 0 and 500.'); return; }
       }
+      const sraw = $('#mue-stock').value.trim();
+      next.stockL = sraw === '' ? '' : num(sraw);
+      if (sraw !== '' && (next.stockL === null || next.stockL < 0 || next.stockL > 500)) { setError('#mue-error', 'Milk in store must be between 0 and 500 litres.'); return; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(next.date) || next.date > todayLocal()) { setError('#mue-error', 'Pick the date (not in the future).'); return; }
-      if (!['homeL', 'spoiltL', 'rejectedL', 'otherL'].some((k) => next[k] > 0)) { setError('#mue-error', 'At least one amount is needed. To remove the entry, use Cancel instead.'); return; }
+      if (!['homeL', 'spoiltL', 'rejectedL', 'otherL'].some((k) => next[k] > 0) && next.stockL === '') { setError('#mue-error', 'At least one amount is needed. To remove the entry, use Cancel instead.'); return; }
       if (next.rejectedL > 0 && !next.buyer) { setError('#mue-error', 'Which buyer rejected the milk?'); return; }
       if (!(next.rejectedL > 0)) next.buyer = '';
       const changes = {};
       Object.keys(next).forEach((k) => {
         const a = next[k], b = x[k];
-        const eq = ['homeL', 'spoiltL', 'rejectedL', 'otherL'].includes(k) ? Number(a || 0) === Number(b || 0) : String(a ?? '') === String(b ?? '');
+        const eq = ['homeL', 'spoiltL', 'rejectedL', 'otherL'].includes(k) ? Number(a || 0) === Number(b || 0)
+          : k === 'stockL' ? (a === '' && (b === '' || b === undefined || b === null)) || (a !== '' && b !== '' && b !== undefined && b !== null && Number(a) === Number(b)) : String(a ?? '') === String(b ?? '');
         if (!eq) changes[k] = a;
       });
       if (!Object.keys(changes).length) { setError('#mue-error', 'Nothing was changed.'); return; }
@@ -526,6 +568,10 @@
       $('#mq-session').value = h < 11 ? 'Morning' : h < 17 ? 'Afternoon' : 'Evening';
       $$('.mk-view-btn').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
       $('#mu-form').addEventListener('submit', saveUse);
+      // v5.12.2: milk in store at night.
+      $('#ms-date').value = t; $('#ms-date').max = t;
+      $('#ms-form').addEventListener('submit', saveStore);
+      $('#ms-date').addEventListener('change', renderStoreInfo);
       $('#mq-form').addEventListener('submit', saveCheck);
       ['#mu-home', '#mu-spoilt', '#mu-rejected', '#mu-other'].forEach((s) => $(s).addEventListener('input', renderGuide));
       $('#mu-date').addEventListener('change', renderGuide);

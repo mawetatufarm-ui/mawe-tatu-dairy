@@ -119,14 +119,16 @@
         </div>
         <p class="text-xs text-slate-500 px-1">${r.avgPrice !== '' ? `Average selling price in the period: KES ${r.avgPrice}/L. ` : ''}Milk kept overnight and sold the next day shows as + one day and − the next; judge losses on the total.${r.flagged ? ` ${r.flagged} day(s) highlighted.` : ''}</p>
         <div class="overflow-x-auto rounded-xl bg-white shadow-sm"><table class="min-w-full text-[11px] whitespace-nowrap">
-          <thead class="bg-teal-700 text-white"><tr class="text-right"><th class="text-left px-2 py-2">Day</th><th class="px-1">Made</th><th class="px-1">Sold</th><th class="px-1">Calf</th><th class="px-1">Home</th><th class="px-1">Held</th><th class="px-1">Lost</th><th class="px-1">Other</th><th class="px-2">Left</th></tr></thead>
+          <thead class="bg-teal-700 text-white"><tr class="text-right"><th class="text-left px-2 py-2">Day</th><th class="px-1">Made</th><th class="px-1">Sold</th><th class="px-1">Calf</th><th class="px-1">Home</th><th class="px-1">Held</th><th class="px-1">Lost</th><th class="px-1">Other</th><th class="px-1">Store</th><th class="px-2">Left</th></tr></thead>
           <tbody>${r.days.slice().reverse().map((d) => { const so = d.date === today(); return `<tr class="text-right border-t border-slate-100 ${so ? 'text-slate-400' : d.note ? 'bg-amber-50' : ''}">
             <td class="text-left px-2 py-1">${esc(fmt(d.date))}${so ? ' <i>so far</i>' : ''}</td><td class="px-1">${r1(d.produced)}</td><td class="px-1">${r1(d.sold)}</td><td class="px-1">${r1(d.calves)}</td><td class="px-1">${r1(d.home)}</td>
-            <td class="px-1">${d.withheld ? r1(d.withheld) : ''}</td><td class="px-1">${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td class="px-1">${d.other ? r1(d.other) : ''}</td>
+            <td class="px-1">${d.withheld ? r1(d.withheld) : ''}</td><td class="px-1">${d.spoilt + d.rejected ? r1(d.spoilt + d.rejected) : ''}</td><td class="px-1">${d.other ? r1(d.other) : ''}</td><td class="px-1">${d.closing === '' || d.closing === undefined ? '' : r1(d.closing) + (d.stockUsed ? '' : '*')}</td>
             <td class="px-2 ${d.note && !so ? 'text-amber-800 font-semibold' : ''}">${r1(d.unaccounted)}</td></tr>`; }).join('')}
-            <tr class="text-right border-t-2 border-teal-700 font-bold"><td class="text-left px-2 py-1">Total</td><td class="px-1">${r1(t.produced)}</td><td class="px-1">${r1(t.sold)}</td><td class="px-1">${r1(t.calves)}</td><td class="px-1">${r1(t.home)}</td><td class="px-1">${r1(t.withheld)}</td><td class="px-1">${r1(t.spoilt + t.rejected)}</td><td class="px-1">${r1(t.other)}</td><td class="px-2">${r1(t.unaccounted)}</td></tr>
+            <tr class="text-right border-t-2 border-teal-700 font-bold"><td class="text-left px-2 py-1">Total</td><td class="px-1">${r1(t.produced)}</td><td class="px-1">${r1(t.sold)}</td><td class="px-1">${r1(t.calves)}</td><td class="px-1">${r1(t.home)}</td><td class="px-1">${r1(t.withheld)}</td><td class="px-1">${r1(t.spoilt + t.rejected)}</td><td class="px-1">${r1(t.other)}</td><td class="px-1"></td><td class="px-2">${r1(t.unaccounted)}</td></tr>
           </tbody></table></div>
-        <p class="text-[10px] text-slate-400 px-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Left = unaccounted. Amber = more than 5% unaccounted, or more used than produced.</p>`;
+        <p class="text-[10px] text-slate-400 px-1">Litres. Calf = fed to calves · Held = withheld after treatment · Lost = spoilt or rejected · Store = milk in store that night · Left = unaccounted. A day uses the store only when that night and the night before were counted (* = the night before was not). Amber = more than 5% unaccounted, or more used than produced.</p>
+        ${t.counted ? `<p class="text-xs text-slate-500 px-1">Store counted on ${t.counted} night(s); ${t.stockDays} day(s) use it.</p>` : '<p class="text-xs text-slate-500 px-1">No night-time store counts in this period: record them in Milk → Use &amp; quality → Milk in store tonight.</p>'}
+        ${r.days.some((d) => d.oldMilk) ? `<p class="text-xs text-amber-800 px-1">Milk kept more than one night on: ${r.days.filter((d) => d.oldMilk).map((d) => esc(fmt(d.date))).join(', ')}.</p>` : ''}`;
     }
 
     const fileName = (ext) => `Milk_balance_${last.from}_to_${last.to}.${ext}`;
@@ -144,17 +146,18 @@
         doc.setTextColor(40); doc.setFontSize(9);
         doc.text(summaryLine(last).replace(/[–—]/g, '-'), 14, 29, { maxWidth: 182 });
         doc.text((last.avgPrice !== '' ? `Average selling price KES ${last.avgPrice}/L; unaccounted milk worth about KES ${money(last.unaccountedKes || 0)}. ` : '') +
-          'Milk kept overnight and sold the next day shows as + one day and - the next: judge losses on the total.', 14, 39, { maxWidth: 182 });
-        const body = last.days.map((d) => [fmt(d.date) + (d.date === today() ? ' (so far)' : ''), r1(d.produced), r1(d.sold), r1(d.calves), r1(d.home), d.withheld ? r1(d.withheld) : '', d.spoilt ? r1(d.spoilt) : '', d.rejected ? r1(d.rejected) : '', d.other ? r1(d.other) : '', r1(d.unaccounted), d.produced > 0 && d.pct !== '' ? pct(d.pct) : '', d.note || '']);
-        body.push(['TOTAL', r1(t.produced), r1(t.sold), r1(t.calves), r1(t.home), r1(t.withheld), r1(t.spoilt), r1(t.rejected), r1(t.other), r1(t.unaccounted), pct(t.pct), '']);
+          (t.counted ? `Night-time store counted on ${t.counted} night(s); a day uses it when that night and the night before were counted (* = the night before was not).` : 'No night-time store counts in this period: milk kept overnight shows as + one day and - the next, so judge losses on the total.'), 14, 39, { maxWidth: 182 });
+        const store = (d) => (d.closing === '' || d.closing === undefined ? '' : r1(d.closing) + (d.stockUsed ? '' : '*'));
+        const body = last.days.map((d) => [fmt(d.date) + (d.date === today() ? ' (so far)' : ''), r1(d.produced), r1(d.sold), r1(d.calves), r1(d.home), d.withheld ? r1(d.withheld) : '', d.spoilt ? r1(d.spoilt) : '', d.rejected ? r1(d.rejected) : '', d.other ? r1(d.other) : '', store(d), r1(d.unaccounted), d.produced > 0 && d.pct !== '' ? pct(d.pct) : '', [d.note, d.stockNote].filter(Boolean).join('. ')]);
+        body.push(['TOTAL', r1(t.produced), r1(t.sold), r1(t.calves), r1(t.home), r1(t.withheld), r1(t.spoilt), r1(t.rejected), r1(t.other), '', r1(t.unaccounted), pct(t.pct), '']);
         const right = { halign: 'right' };
-        doc.autoTable({ startY: 48, head: [['Day', 'Produced', 'Sold', 'Calves', 'Home', 'Withheld', 'Spoilt', 'Rejected', 'Other', 'Unaccounted', '%', 'Note']], body,
+        doc.autoTable({ startY: 48, head: [['Day', 'Produced', 'Sold', 'Calves', 'Home', 'Withheld', 'Spoilt', 'Rejected', 'Other', 'In store at night', 'Unaccounted', '%', 'Note']], body,
           styles: { fontSize: 7.5, cellPadding: 1.3 }, headStyles: { fillColor: [22, 101, 52], textColor: 255 }, margin: { left: 10, right: 10 },
-          columnStyles: { 1: right, 2: right, 3: right, 4: right, 5: right, 6: right, 7: right, 8: right, 9: { halign: 'right', fontStyle: 'bold' }, 10: right, 11: { cellWidth: 44 } },
+          columnStyles: { 1: right, 2: right, 3: right, 4: right, 5: right, 6: right, 7: right, 8: right, 9: right, 10: { halign: 'right', fontStyle: 'bold' }, 11: right, 12: { cellWidth: 38 } },
           didParseCell: (h) => {
             if (h.section !== 'body') return;
             if (h.row.index === body.length - 1) { h.cell.styles.fontStyle = 'bold'; h.cell.styles.fillColor = [236, 253, 245]; }
-            else if (h.row.raw[11]) h.cell.styles.fillColor = [255, 244, 214];
+            else if (last.days[h.row.index] && last.days[h.row.index].note) h.cell.styles.fillColor = [255, 244, 214];
           } });
         const n = doc.getNumberOfPages();
         for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7); doc.setTextColor(120); doc.text(`Litres. Mawe Tatu Farm, Nangili - made ${fmt(todayLocal())} by the Mawe Tatu Dairy app`, 10, 290); doc.text(`Page ${i} of ${n}`, 200, 290, { align: 'right' }); }
@@ -171,13 +174,13 @@
         const t = last.totals;
         const date = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
         const aoa = [['Mawe Tatu Farm — daily milk balance'], [`${fmt(last.from)} to ${fmt(last.to)}`], [summaryLine(last)], [],
-          ['Date', 'Produced (L)', 'Sold, net (L)', 'Calves (L)', 'Home (L)', 'Withheld (L)', 'Spoilt (L)', 'Rejected (L)', 'Other (L)', 'Unaccounted (L)', 'Unaccounted %', 'Note']]
-          .concat(last.days.map((d) => [date(d.date), d.produced, d.sold, d.calves, d.home, d.withheld, d.spoilt, d.rejected, d.other, d.unaccounted, d.pct, d.note]))
-          .concat([['TOTAL', t.produced, t.sold, t.calves, t.home, t.withheld, t.spoilt, t.rejected, t.other, t.unaccounted, t.pct, ''],
+          ['Date', 'Produced (L)', 'Sold, net (L)', 'Calves (L)', 'Home (L)', 'Withheld (L)', 'Spoilt (L)', 'Rejected (L)', 'Other (L)', 'In store that night (L)', 'Unaccounted (L)', 'Unaccounted %', 'Note']]
+          .concat(last.days.map((d) => [date(d.date), d.produced, d.sold, d.calves, d.home, d.withheld, d.spoilt, d.rejected, d.other, d.closing, d.unaccounted, d.pct, [d.note, d.stockNote].filter(Boolean).join('. ')]))
+          .concat([['TOTAL', t.produced, t.sold, t.calves, t.home, t.withheld, t.spoilt, t.rejected, t.other, '', t.unaccounted, t.pct, ''],
             [], ['Average selling price (KES/L)', last.avgPrice], ['Unaccounted milk worth (KES)', last.unaccountedKes]]);
         const ws = X.utils.aoa_to_sheet(aoa, { cellDates: true });
-        Object.keys(ws).forEach((k) => { if (k[0] === '!') return; if (ws[k].t === 'd') ws[k].z = 'dd-mmm-yy'; else if (ws[k].t === 'n' && /^K\d+$/.test(k)) ws[k].z = '0%'; });
-        ws['!cols'] = [12, 12, 12, 10, 10, 11, 10, 11, 10, 14, 13, 44].map((w) => ({ wch: w }));
+        Object.keys(ws).forEach((k) => { if (k[0] === '!') return; if (ws[k].t === 'd') ws[k].z = 'dd-mmm-yy'; else if (ws[k].t === 'n' && /^L\d+$/.test(k)) ws[k].z = '0%'; });
+        ws['!cols'] = [12, 12, 12, 10, 10, 11, 10, 11, 10, 14, 14, 13, 44].map((w) => ({ wch: w }));
         const wb = X.utils.book_new();
         X.utils.book_append_sheet(wb, ws, 'Milk balance');
         X.writeFile(wb, fileName('xlsx'));

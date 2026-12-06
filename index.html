@@ -260,6 +260,20 @@
 
       <!-- Use & quality (milkuse.js) -->
       <div id="mk-view-use" class="hidden space-y-4">
+        <!-- v5.12.2: milk in store at night (milkuse.js) -->
+        <form id="ms-form" class="bg-white rounded-2xl shadow-sm p-5 space-y-3" novalidate autocomplete="off">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-base font-bold text-farm-800">Milk in store tonight</h2>
+            <input id="ms-date" type="date" class="hf-input !w-auto" aria-label="Date of the count" />
+          </div>
+          <p class="text-xs text-slate-500 -mt-1">Every night at the same time, after the last sale and the evening milking is stored: measure all the milk left (cans, fridge) and type the litres. 0 if the store is empty.</p>
+          <div class="flex gap-2">
+            <input id="ms-litres" type="number" min="0" max="500" step="0.1" inputmode="decimal" placeholder="Litres in store" class="hf-input flex-1" aria-label="Litres in store" />
+            <button type="submit" class="rounded-xl bg-farm-700 hover:bg-farm-800 text-white font-bold px-5">Save</button>
+          </div>
+          <p id="ms-info" class="text-xs text-slate-600"></p>
+          <p id="ms-error" class="hidden text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert"></p>
+        </form>
         <form id="mu-form" class="bg-white rounded-2xl shadow-sm p-5 space-y-3" novalidate autocomplete="off">
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-base font-bold text-farm-800">Where the milk went</h2>
@@ -1584,6 +1598,7 @@
         <div><label for="mue-spoilt" class="hf-label">Spoilt / spilt (L)</label><input id="mue-spoilt" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
         <div><label for="mue-rejected" class="hf-label">Rejected by buyer (L)</label><input id="mue-rejected" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
         <div><label for="mue-other" class="hf-label">Other (L)</label><input id="mue-other" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
+        <div class="col-span-2"><label for="mue-stock" class="hf-label">Milk in store that night (L)</label><input id="mue-stock" type="number" min="0" max="500" step="0.1" inputmode="decimal" class="hf-input" /></div>
         <div class="col-span-2"><label for="mue-buyer" class="hf-label">Buyer (if rejected)</label><input id="mue-buyer" type="text" maxlength="80" list="mu-buyer-list" class="hf-input" /></div>
         <div class="col-span-2"><label for="mue-why" class="hf-label">Why (spoilt, rejected…)</label><input id="mue-why" type="text" maxlength="120" class="hf-input" /></div>
         <div class="col-span-2"><label for="mue-notes" class="hf-label">Notes</label><input id="mue-notes" type="text" maxlength="300" class="hf-input" /></div>
