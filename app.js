@@ -315,6 +315,35 @@
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
+  /**
+   * v5.12.3: a new day while the app stays open. Phones keep the app in the background, so a date limit
+   * set when it started (yesterday) would refuse today's date and the date boxes would still show yesterday.
+   *   • When the app comes back to the screen on a new day, it reloads (nothing is being typed then), so every
+   *     screen, summary and date box starts from today. Records are safe: they are saved on the phone already.
+   *   • If the app is on screen at midnight, the date limits move to the new day and the date boxes that showed
+   *     "today" show the new day, without reloading (so nothing typed is lost).
+   */
+  const TODAY_FIELDS = ['milk-date', 'calf-date', 'exp-date', 'batch-date', 'mu-date', 'mq-date', 'ms-date', 'gw-date'];
+  function watchDayChange(startDay) {
+    let day = startDay;
+    const check = (canReload) => {
+      const now = todayLocal();
+      if (now === day) return;
+      const old = day;
+      day = now;
+      if (canReload) { location.reload(); return; }
+      document.querySelectorAll('input[type="date"]').forEach((el) => {
+        if (el.max === old) el.max = now;
+        if (el.value === old && TODAY_FIELDS.includes(el.id)) { el.value = now; el.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      const sess = $('#milk-session');
+      if (sess) sess.value = guessMilkSession();
+    };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(true); });
+    window.addEventListener('pageshow', () => check(true));
+    setInterval(() => check(document.visibilityState !== 'visible'), 60000);
+  }
+
   /** Likely milking session from the clock (cut-offs halfway between milkings):
    *  before 9:00 → Morning (5 am) · 9:00–16:59 → Afternoon (1 pm) · 17:00+ → Evening (8:30 pm) */
   function guessMilkSession(now = new Date()) {
@@ -2164,6 +2193,7 @@
       el.max = today;
     });
     $('#milk-session').value = guessMilkSession();
+    watchDayChange(today); // v5.12.3
 
     $('#milk-form').addEventListener('submit', handleMilkSubmit);
     $('#calf-form').addEventListener('submit', handleCalfSubmit);
